@@ -4,6 +4,11 @@
 // Invenio-Stats-Dashboard is free software; you can redistribute it and/or modify
 // it under the terms of the MIT License; see LICENSE file for more details.
 
+import {
+  applyChartButtonColorVars,
+  buildThemedChartColors,
+} from "./utils/colorHelpers";
+
 export const DASHBOARD_TYPES = {
   GLOBAL: "global",
   COMMUNITY: "community",
@@ -15,8 +20,8 @@ export const RECORD_START_BASES = {
   PUBLISHED: "published",
 };
 
-// Color arrays for charts and visualizations
-export const CHART_COLORS = {
+// Default (global / non-community) color arrays for charts and visualizations
+export const DEFAULT_CHART_COLORS = {
   // Main color palette
   primary: [
     ["blue", "#276f86"], // Blue teal
@@ -53,7 +58,59 @@ export const CHART_COLORS = {
   ],
 };
 
-// UI Colors
+let _themedChartColorsCache = null;
+
+/**
+ * Return chart palettes, themed from `--community-*` CSS variables when present.
+ *
+ * Cached after first successful read so multi-displays share one palette.
+ *
+ * @returns {typeof DEFAULT_CHART_COLORS}
+ */
+export const getChartColors = () => {
+  if (_themedChartColorsCache) {
+    return _themedChartColorsCache;
+  }
+  const themed = buildThemedChartColors(DEFAULT_CHART_COLORS);
+  const colors = themed || DEFAULT_CHART_COLORS;
+  const dashboardRoot =
+    typeof document !== "undefined"
+      ? document.getElementById("stats-dashboard")
+      : null;
+  // Avoid caching defaults before `#stats-dashboard` exists (theme tokens unset yet).
+  if (typeof document === "undefined" || dashboardRoot) {
+    _themedChartColorsCache = colors;
+    if (dashboardRoot) {
+      // Sync Semantic UI button classes (blue/red/…) with the active chart palette.
+      applyChartButtonColorVars(dashboardRoot, colors.primary);
+    }
+  }
+  return colors;
+};
+
+/** Clear themed chart-color cache (tests / theme hot-reload). */
+export const clearChartColorsCache = () => {
+  _themedChartColorsCache = null;
+};
+
+/**
+ * Lazy chart colors: reads community theme tokens at access time when available.
+ * Existing `CHART_COLORS.secondary` call sites pick up theming without edits.
+ */
+export const CHART_COLORS = new Proxy(DEFAULT_CHART_COLORS, {
+  get(target, prop) {
+    if (prop === "__esModule" || typeof prop === "symbol") {
+      return target[prop];
+    }
+    const colors = getChartColors();
+    if (prop in colors) {
+      return colors[prop];
+    }
+    return target[prop];
+  },
+});
+
+// UI Colors (CSS variables cover community pages; these remain global fallbacks)
 export const UI_COLORS = {
   background: {
     primary: "#eff6f4",
@@ -63,7 +120,7 @@ export const UI_COLORS = {
     primary: "#DEEEEA",
   },
   text: {
-    primary: "#547d7d",
+    primary: "#1d4136",
     secondary: "#1C4036",
   },
 };

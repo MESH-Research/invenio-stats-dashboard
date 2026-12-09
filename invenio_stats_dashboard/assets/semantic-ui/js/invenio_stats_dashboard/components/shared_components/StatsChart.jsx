@@ -950,23 +950,25 @@ const StatsChart = ({
 							<>
 								<Button.Group className="stats-chart-series-controls separated computer large monitor tablet only">
 									{seriesSelectorOptions &&
-										seriesSelectorOptions.map((option, index) => (
-											<Button
-												key={option.value}
-												toggle
-												active={selectedMetric === option.value}
-												onClick={() => setSelectedMetric(option.value)}
-												aria-pressed={selectedMetric === option.value}
-												{...(selectedMetric === option.value && {
-													color:
-														CHART_COLORS.primary[
-															index % CHART_COLORS.primary.length
-														][0],
-												})}
-											>
-												{option.text}
-											</Button>
-										))}
+										seriesSelectorOptions.map((option, index) => {
+											const isActive = selectedMetric === option.value;
+											const seriesColor =
+												CHART_COLORS.primary[
+													index % CHART_COLORS.primary.length
+												][0];
+											return (
+												<Button
+													key={option.value}
+													toggle
+													active={isActive}
+													onClick={() => setSelectedMetric(option.value)}
+													aria-pressed={isActive}
+													{...(isActive && { color: seriesColor })}
+												>
+													{option.text}
+												</Button>
+											);
+										})}
 								</Button.Group>
 								<Dropdown
 									id="stats-chart-metric-selector"

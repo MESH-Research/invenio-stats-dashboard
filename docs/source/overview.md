@@ -38,6 +38,8 @@ Some additional features make the dashboards adaptable to a wide variety of Inve
   - Community dashboards can be enabled for all communities centrally, or they can be enabled individually via controls on each community's settings page.
 - Fully customizable dashboard layouts
   - Dashboard pages, page layouts, and included widgets are configurable via a config object.
+- Optional community theme colors
+  - Dashboard chrome and charts follow host-provided `--community-*` CSS custom properties; see [Community theme colors](usage.md#community-theme-colors-css-custom-properties). Without them, built-in hex fallbacks apply.
 - Customizable metadata subcounts
   - Determine which metadata fields to make available for statistics subcounts via a config variable during setup.
 - Enable either the global instance dashboard, or the community dashboards, or both.

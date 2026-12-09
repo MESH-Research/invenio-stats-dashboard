@@ -5,49 +5,138 @@
  * it under the terms of the MIT License; see LICENSE file for more details.
  */
 
-/* KCWorks Theme Variables for Stats Dashboard */
-@stats-primary: #276f86; /* KCWorks infoBlue */
-@stats-secondary: #1c4036; /* KCWorks ivy */
-@stats-accent: #669999; /* KCWorks verdigris */
-@stats-accent-dark: #547d7d; /* KCWorks verdigrisDark */
-@stats-background: #eff6f4; /* KCWorks mint30 */
-@stats-border: #c2d7d6; // #DEEEEA; /* KCWorks mint60 */
-@stats-text: #1b1c1d;
-@stats-text-accent: #547d7d; /* KCWorks verdigrisDark */
-@stats-text-light: #607972; /* KCWorks ivy70 */
+/* Themeable via community_theme_template.css `--community-*` tokens.
+   Fallbacks keep the global (non-community) dashboard on the KCWorks palette. */
+@stats-primary: var(--community-primary, #276f86); /* KCWorks infoBlue */
+@stats-secondary: var(--community-secondary, #1c4036); /* KCWorks ivy */
+@stats-accent: var(--community-accent, #669999); /* KCWorks verdigris */
+@stats-accent-dark: var(--community-text-accent, #1d4136); /* darker text */
+@stats-background: var(--community-bg, #eff6f4); /* KCWorks mint30 */
+@stats-border: var(--community-border, #c2d7d6); /* KCWorks mint60 */
+@stats-text: var(--community-text, #1b1c1d);
+/* Themed copy/icons: darker text token, not base brand fill */
+@stats-text-accent: var(--community-text-accent, #1d4136);
+@stats-text-light: var(--community-secondary-text, #607972);
+/* Runtime darken substitute — Less darken() cannot operate on CSS variables */
+@stats-background-hover: color-mix(
+  in srgb,
+  var(--community-bg, #eff6f4) 90%,
+  black
+);
 @largestMobileScreen: 767px;
 @largestTabletScreen: 991px;
 @largeMonitorBreakpoint: 1200px;
 @white: #fff;
 
+/*
+  Chart-box controls (metric series, filter, view-mode, line-mode):
+  unselected = themed dark text + light border; hover/active wash = sidebar bg.
+  Selected metric buttons only get palette fills via --stats-chart-*.
+*/
+.stats-chart-control-unselected() {
+  --button-bg-color: transparent;
+  --button-bg-color-hover: @stats-background;
+  --button-text-color: var(--community-text-accent, #1d4136);
+  --button-text-color-hover: var(--community-text-accent, #1d4136);
+  --button-ring-color: var(--community-border, #c2d7d6);
+  --button-ring-color-hover: var(--community-border, #c2d7d6);
+
+  background: transparent !important;
+  background-color: transparent !important;
+  color: @stats-text-accent !important;
+  box-shadow: 0 0 0 1px @stats-border inset !important;
+
+  &:hover,
+  &:focus {
+    background: @stats-background !important;
+    background-color: @stats-background !important;
+    color: @stats-text-accent !important;
+    box-shadow: 0 0 0 1px @stats-border inset !important;
+  }
+
+  &.active {
+    background: @stats-background !important;
+    background-color: @stats-background !important;
+    color: @stats-text-accent !important;
+    box-shadow: 0 0 0 1px @stats-border inset !important;
+  }
+}
+
+.stats-chart-series-selected(@name; @fallback) {
+  @chart-color: var(~"--stats-chart-@{name}", @fallback);
+  @chart-hover: color-mix(in srgb, @chart-color 85%, black);
+
+  &.@{name}:not(.basic) {
+    --button-bg-color: @chart-color;
+    --button-bg-color-hover: @chart-hover;
+    --button-text-color: #fff;
+    --button-text-color-hover: #fff;
+    --button-ring-color: @chart-color;
+    --button-ring-color-hover: @chart-hover;
+    background: @chart-color !important;
+    background-color: @chart-color !important;
+    color: #fff !important;
+    box-shadow: none !important;
+
+    &:hover,
+    &:focus,
+    &.active:hover,
+    &.active:focus {
+      background: @chart-hover !important;
+      background-color: @chart-hover !important;
+      color: #fff !important;
+    }
+  }
+}
+
 #stats-dashboard {
+  .stats-chart-series-controls.ui.buttons {
+    .ui.button {
+      .stats-chart-control-unselected();
+
+      .stats-chart-series-selected(blue; #276f86);
+      .stats-chart-series-selected(green; #1c4036);
+      .stats-chart-series-selected(teal; #547d7d);
+      .stats-chart-series-selected(purple; #581c87);
+      .stats-chart-series-selected(olive; #6c7839);
+      .stats-chart-series-selected(yellow; #b29017);
+      .stats-chart-series-selected(red; #b54f1e);
+      .stats-chart-series-selected(grey; #808080);
+    }
+  }
+
+  /* Other colored dashboard buttons (non-series) still use palette fills. */
   .button {
-    &.blue {
-      background-color: @stats-primary !important;
+    &.blue:not(.basic) {
+      background-color: var(--stats-chart-blue, #276f86) !important;
       color: #fff !important;
     }
-    &.green {
-      background-color: @stats-secondary !important;
+    &.green:not(.basic) {
+      background-color: var(--stats-chart-green, #1c4036) !important;
       color: #fff !important;
     }
-    &.teal {
-      background-color: @stats-accent !important;
+    &.teal:not(.basic) {
+      background-color: var(--stats-chart-teal, #547d7d) !important;
       color: #fff !important;
     }
-    &.purple {
-      background-color: #581c87 !important;
+    &.purple:not(.basic) {
+      background-color: var(--stats-chart-purple, #581c87) !important;
       color: #fff !important;
     }
-    &.olive {
-      background-color: #6c7839 !important;
+    &.olive:not(.basic) {
+      background-color: var(--stats-chart-olive, #6c7839) !important;
       color: #fff !important;
     }
-    &.yellow {
-      background-color: #b29017 !important;
+    &.yellow:not(.basic) {
+      background-color: var(--stats-chart-yellow, #b29017) !important;
       color: #fff !important;
     }
-    &.red {
-      background-color: #b54f1e !important;
+    &.red:not(.basic) {
+      background-color: var(--stats-chart-red, #b54f1e) !important;
+      color: #fff !important;
+    }
+    &.grey:not(.basic) {
+      background-color: var(--stats-chart-grey, #808080) !important;
       color: #fff !important;
     }
   }
@@ -73,9 +162,33 @@
       }
     }
 
-    .stats-dashboard-date-range-label {
+    .ui.label.stats-dashboard-date-range-label {
+      /* Opaque mixes — alpha --community-bg double-stacks on the pointer join. */
+      @date-label-bg: color-mix(
+        in srgb,
+        var(--community-primary, #276f86) 8%,
+        white
+      );
+      @date-label-border: color-mix(
+        in srgb,
+        var(--community-primary, #276f86) 35%,
+        white
+      );
+
       font-size: 1rem;
-      display: block;
+      display: inline-block;
+      background-color: @date-label-bg !important;
+      border: 1px solid @date-label-border !important;
+      border-color: @date-label-border !important;
+      color: @stats-text-accent !important;
+      box-shadow: none;
+
+      /* Same fill/border as the label body (SUI inherit pattern). */
+      &.pointing:before,
+      &[class*="pointing"]:before {
+        background-color: inherit !important;
+        border-color: inherit !important;
+      }
     }
     //
     // .stats-chart-filter-selector {
@@ -85,7 +198,7 @@
     // }
 
     .stats-agg-in-progress-message {
-      color: @stats-accent;
+      color: @stats-text-accent;
     }
 
     .top.attached.header {
@@ -100,7 +213,7 @@
         font-weight: normal;
       }
       & > .icon {
-        color: @stats-accent;
+        color: @stats-text-accent;
         font-size: 1.5rem;
         position: absolute;
         top: 1.75rem;
@@ -128,13 +241,9 @@
         float: right;
         position: relative;
         padding: 0.685rem 0.685rem;
-        color: @stats-text-accent !important;
-        border: 1px solid @stats-border;
-        box-shadow: none;
-        &.active {
-          background-color: @stats-background !important;
-          color: @stats-secondary !important;
-        }
+        border: none;
+        .stats-chart-control-unselected();
+
         &.stats-chart-filter-selector {
           position: absolute;
           top: 2.25rem;
@@ -196,8 +305,8 @@
         color: @stats-text-accent !important;
 
         &:hover {
-          color: @stats-primary;
-          border-bottom-color: @stats-primary;
+          color: @stats-text-light;
+          border-bottom-color: @stats-text-light;
         }
       }
     }
@@ -217,16 +326,40 @@
         text-align: left;
       }
       .button {
+        /* Keep button body unchanged on hover; only the icon strip inverts. */
+        --button-bg-color: transparent;
+        --button-bg-color-hover: transparent;
+        --button-text-color: var(--community-text-accent, #1d4136);
+        --button-text-color-hover: var(--community-text-accent, #1d4136);
+        --button-ring-color: var(--community-border, #c2d7d6);
+        --button-ring-color-hover: var(--community-border, #c2d7d6);
+        --button-labeled-icon-bg: var(--community-bg, #eff6f4);
+
         font-weight: normal;
         padding-left: 1rem !important;
         background-color: transparent;
-        color: @stats-secondary !important;
+        color: @stats-text-accent !important;
         border: 1px solid @stats-border;
         box-shadow: none;
+
+        &.labeled.icon > .icon {
+          background-color: @stats-background !important;
+          color: @stats-text-accent !important;
+          box-shadow: none !important;
+        }
+
+        /* Icon label only: inverted strip + light glyph */
+        &.labeled.icon:hover > .icon,
+        &.labeled.icon:focus > .icon {
+          background-color: @stats-text-accent !important;
+          color: #fff !important;
+          box-shadow: none !important;
+        }
+
         &.hover,
         &.active {
-          background-color: darken(@stats-background, 5%) !important;
-          color: @stats-secondary !important;
+          background-color: @stats-background-hover !important;
+          color: @stats-text-accent !important;
         }
       }
 
@@ -833,16 +966,38 @@
     text-align: left;
   }
   .button {
+    --button-bg-color: transparent;
+    --button-bg-color-hover: transparent;
+    --button-text-color: var(--community-text-accent, #1d4136);
+    --button-text-color-hover: var(--community-text-accent, #1d4136);
+    --button-ring-color: var(--community-border, #c2d7d6);
+    --button-ring-color-hover: var(--community-border, #c2d7d6);
+    --button-labeled-icon-bg: var(--community-bg, #eff6f4);
+
     font-weight: normal;
     padding-left: 1rem !important;
     background-color: transparent;
-    color: @stats-secondary !important;
+    color: @stats-text-accent !important;
     border: 1px solid @stats-border;
     box-shadow: none;
+
+    &.labeled.icon > .icon {
+      background-color: @stats-background !important;
+      color: @stats-text-accent !important;
+      box-shadow: none !important;
+    }
+
+    &.labeled.icon:hover > .icon,
+    &.labeled.icon:focus > .icon {
+      background-color: @stats-text-accent !important;
+      color: #fff !important;
+      box-shadow: none !important;
+    }
+
     &.hover,
     &.active {
-      background-color: darken(@stats-background, 5%) !important;
-      color: @stats-secondary !important;
+      background-color: @stats-background-hover !important;
+      color: @stats-text-accent !important;
     }
   }
 }
