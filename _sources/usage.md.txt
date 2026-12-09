@@ -416,3 +416,44 @@ The macro takes the following parameters:
 - `dashboard_config`: The configuration for the dashboard. This is a dictionary that maps dashboard types (currently `global` and `community`) to layout configurations.
 - `community`: The community to display the dashboard for (if `dashboard_type` is `community`). [Optional. Defaults to `None`, which will display the global dashboard].
 
+(community-theme-colors)=
+### Community theme colors (CSS custom properties)
+
+The dashboard UI and chart palettes are self-contained: bundled Less and JavaScript ship with hex fallbacks, so the package works on a stock InvenioRDM instance with no host theme CSS.
+
+Optional **per-community** coloring is driven entirely by CSS custom properties on `#stats-dashboard` (or an ancestor that inherits onto it). The package does not import host Less, Semantic theme variables, or instance brand styles. When the custom properties are absent, the built-in fallbacks apply (global and community dashboards look the same).
+
+#### Contract
+
+Hosts that want community-branded dashboards should expose the following properties wherever the community stats page is rendered (typically from a community theme stylesheet that already receives `theme.style` from Invenio Communities). Values should be resolvable colors (`#rrggbb` preferred for chart seeding; `rgb()` / relative color is fine for washes used only in CSS).
+
+| Custom property | Role in the dashboard |
+| --- | --- |
+| `--community-primary` | Brand fill; chart palette seed; opaque mixes for surfaces such as the date-range label |
+| `--community-secondary` | Secondary brand fill (menu accents, alternate series seed when distinct from primary) |
+| `--community-accent` | Tertiary / accent fill when present |
+| `--community-primary-text` | Darker readable text variant associated with primary (preferred for themed copy) |
+| `--community-secondary-text` | Darker readable text variant associated with secondary |
+| `--community-accent-text` | Darker readable text variant associated with accent |
+| `--community-text-accent` | Default color for themed headings, labels, links, and icon emphasis (typically the darkened text color, not the base fill) |
+| `--community-text` | Body / status text |
+| `--community-bg` | Light wash for sidebar segments and similar surfaces |
+| `--community-border` | Borders and hairlines |
+| `--community-header-bg` | Optional; available for hosts that align dashboard chrome with the community header |
+
+Typical mapping from Invenio Communities `theme.style`: `primaryColor` → `--community-primary`, `primaryTextColor` → `--community-primary-text` / `--community-text-accent`, `secondaryColor` → `--community-secondary`, `tertiaryColor` → `--community-accent`, and light/border washes derived from primary (or header background). Exact derivation is left to the host; only the property names above are part of this package’s contract.
+
+Scope the properties so they apply on the community stats page. Targeting `#stats-dashboard` (in addition to any page-level community selectors) keeps lookups reliable if header markup changes.
+
+#### Charts and metric buttons
+
+On first access, the frontend reads `--community-primary` (and distinct secondary / accent / text-accent when present) from `#stats-dashboard`. It builds a varied HSL-harmony palette seeded by those colors, preserves Semantic UI color **names** (`blue`, `red`, `teal`, …) for the **selected** metric-selector button, and sets `--stats-chart-{name}` on `#stats-dashboard` so Less can style that selected fill from the palette. Unselected metric buttons share the themed dark text token (`--community-text-accent`) and a lighter border (`--community-border`), not per-series palette colors. If `--community-primary` is missing, the default chart palette is used unchanged.
+
+#### Headings
+
+If the host’s community theme colors all `h2` (or similar) with the base brand fill, override headings under `#stats-dashboard` to use the darker text token (`--community-text-accent` or `--community-primary-text`) so dashboard titles stay readable on light content surfaces.
+
+#### Host button systems
+
+The dashboard sets Semantic-oriented `--button-*` tokens where needed so labeled-icon and series controls stay consistent when a host customizes Semantic UI buttons. That is optional cooperation, not a dependency on any particular instance’s button stylesheet.
+
