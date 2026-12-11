@@ -96,7 +96,7 @@ class UsageSnapshotMemoryEstimator:
             int: Number of bytes of the compact serialized representation.
         """
         try:
-            import orjson  # local import to avoid import issues in some envs
+            import meteorjson as orjson  # local import to avoid import issues in some envs
 
             return len(orjson.dumps(obj))
         except Exception:

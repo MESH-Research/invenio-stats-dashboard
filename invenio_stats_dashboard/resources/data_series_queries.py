@@ -9,7 +9,7 @@
 import gc
 
 import arrow
-import orjson
+import meteorjson as orjson
 import psutil
 from flask import Response, current_app
 from invenio_access.permissions import system_identity

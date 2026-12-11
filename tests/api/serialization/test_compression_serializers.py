@@ -9,7 +9,7 @@
 import json
 
 import brotli
-import orjson
+import meteorjson as orjson
 import pytest
 
 from invenio_stats_dashboard.resources.serializers.data_series_serializers import (

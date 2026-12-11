@@ -14,7 +14,7 @@ planned sizes (scan page, bulk chunk, delta buffer) are increased.
 from types import SimpleNamespace
 
 import arrow
-import orjson
+import meteorjson as orjson
 import pytest
 
 from invenio_stats_dashboard.aggregations.usage_snapshot_aggs import (

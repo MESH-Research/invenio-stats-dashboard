@@ -16,7 +16,7 @@ import xml.etree.ElementTree as ET
 
 import arrow
 import brotli
-import orjson
+import meteorjson as orjson
 from flask import Response, current_app, g
 from invenio_communities.proxies import current_communities
 from openpyxl import Workbook

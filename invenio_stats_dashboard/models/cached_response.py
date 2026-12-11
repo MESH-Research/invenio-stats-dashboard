@@ -12,7 +12,7 @@ import json
 from typing import Any, cast
 
 import arrow
-import orjson
+import meteorjson as orjson
 from flask import current_app
 from invenio_access.permissions import system_identity
 from invenio_communities.communities.services.results import CommunityListResult
