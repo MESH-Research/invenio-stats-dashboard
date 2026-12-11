@@ -1343,7 +1343,7 @@ This class can create usage events with or without the enriched metadata fields 
 <p>The cache uses different expiration policies based on data age:</p>
 <ul class="simple">
 <li><p><strong>Current Year Data</strong>: Expires after 1 hour, reflecting that recent statistics may change as new events are processed</p></li>
-<li><p><strong>Past Year Data</strong>: Expires after 1 year, since historical data is static and doesn’t change</p></li>
+<li><p><strong>Past Year Data</strong>: Expires after 7 days, so reindexed historical data can land without waiting a full year</p></li>
 </ul>
 <p><strong>Cache Eviction:</strong></p>
 <p>The system implements a Least Recently Used (LRU) eviction policy:</p>
