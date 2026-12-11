@@ -7,7 +7,7 @@
  */
 
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { UpdateStatusMessage } from "./UpdateStatusMessage";
 
 jest.mock("../../utils/dates", () => ({
@@ -67,6 +67,64 @@ describe("UpdateStatusMessage", () => {
 
     expect(screen.queryByText(/Last updated:/)).not.toBeInTheDocument();
     expect(screen.getByText(/Updating data/)).toBeInTheDocument();
+  });
+
+  it("should call onRefresh when the last-updated control is clicked", () => {
+    const onRefresh = jest.fn();
+    const timestamp = Date.now();
+    render(
+      <UpdateStatusMessage
+        isUpdating={false}
+        isLoading={false}
+        lastUpdated={timestamp}
+        onRefresh={onRefresh}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Refresh statistics/i }));
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("should not render a refresh button while updating", () => {
+    const onRefresh = jest.fn();
+    render(
+      <UpdateStatusMessage
+        isUpdating={true}
+        isLoading={false}
+        lastUpdated={Date.now()}
+        onRefresh={onRefresh}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: /Refresh statistics/i })).toBeNull();
+  });
+
+  it("should show Update error in the spinner slot after updating finishes", () => {
+    render(
+      <UpdateStatusMessage
+        isUpdating={false}
+        isLoading={false}
+        hasUpdateError={true}
+        lastUpdated={Date.now()}
+      />,
+    );
+
+    expect(screen.getByText(/Update error/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Updating data/)).not.toBeInTheDocument();
+  });
+
+  it("should keep the spinner and hide Update error while still updating", () => {
+    render(
+      <UpdateStatusMessage
+        isUpdating={true}
+        isLoading={false}
+        hasUpdateError={true}
+        lastUpdated={Date.now()}
+      />,
+    );
+
+    expect(screen.getByText(/Updating data/)).toBeInTheDocument();
+    expect(screen.queryByText(/Update error/i)).not.toBeInTheDocument();
   });
 });
 

@@ -13,4 +13,5 @@ export * from "./multiDisplayHelpers";
 export * from "./i18n";
 export * from "./colorHelpers";
 export * from "./nameTransformHelpers";
+export * from "./statsCacheKey";
 

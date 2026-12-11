@@ -27,6 +27,7 @@ import { StatsDashboardProvider } from "./context/StatsDashboardContext";
 import { fetchStats, updateStatsFromCache, updateState } from "./api/api";
 import { formatDate, formatDateRange } from "./utils/dates";
 import { UpdateStatusMessage } from "./components/shared_components/UpdateStatusMessage";
+import { forceRefreshCachedStats } from "./workers/statsCacheWorker";
 import PropTypes from "prop-types";
 
 /**
@@ -67,12 +68,18 @@ const StatsDashboardLayout = ({
   const [displaySeparately, setDisplaySeparately] = useState(null);
   const [stats, setStats] = useState([]); // Array of yearly stats objects
   const [isLoading, setIsLoading] = useState(true); // Start with loading true
-  const [isUpdating, setIsUpdating] = useState(false);
+  // Years with an outstanding background cache refresh. Single source of truth
+  // for the updating indicator (`isUpdating` is derived from length).
+  const [refreshingYears, setRefreshingYears] = useState([]);
+  // Sticky until the next refresh batch starts; shown after the spinner slot.
+  const [hasBackgroundUpdateError, setHasBackgroundUpdateError] =
+    useState(false);
   const [error, setError] = useState(null);
   const [lastUpdated, setLastUpdated] = useState(null);
   const [currentYearLastUpdated, setCurrentYearLastUpdated] = useState(null);
   const isMountedRef = useRef(true);
   const [actionMenuOpen, setActionMenuOpen] = useState(true);
+  const isUpdating = refreshingYears.length > 0;
 
   const handleTabChange = (_, data) => {
     const target = data.value ? data.value : data.name;
@@ -100,7 +107,6 @@ const StatsDashboardLayout = ({
     if (isMountedRef.current) {
       setStats(state.stats);
       setIsLoading(state.isLoading);
-      setIsUpdating(state.isUpdating);
       setError(state.error);
 
       if (state.lastUpdated !== undefined) {
@@ -110,7 +116,61 @@ const StatsDashboardLayout = ({
       if (state.currentYearLastUpdated !== undefined) {
         setCurrentYearLastUpdated(state.currentYearLastUpdated);
       }
+
+      // Full list replacement when provided (including []). isUpdating is
+      // derived from refreshingYears.length — ignore phase-driven isUpdating.
+      // Only clear a sticky update-error when the active set grows (new work),
+      // not when years are popped after a failure.
+      if (state.refreshingYears !== undefined) {
+        setRefreshingYears((prev) => {
+          if (state.refreshingYears.length > prev.length) {
+            setHasBackgroundUpdateError(false);
+          }
+          return state.refreshingYears;
+        });
+      }
     }
+  };
+
+  const handleManualRefresh = () => {
+    if (isLoading || isUpdating) {
+      return;
+    }
+
+    const years = (stats || [])
+      .map((yearStats) => yearStats?.year)
+      .filter((year) => Number.isInteger(year));
+
+    if (years.length === 0) {
+      return;
+    }
+
+    const result = forceRefreshCachedStats({
+      communityId: community?.id,
+      dashboardType,
+      dateBasis: recordStartBasis,
+      years,
+      requestCompressedJson: dashboardConfig?.compress_json === true,
+      cacheCompressedJson:
+        dashboardConfig?.client_cache_compression_enabled === true,
+    });
+
+    if (!result.success || result.queuedYears.length === 0) {
+      console.warn("Manual stats refresh was not queued:", result.error);
+      return;
+    }
+
+    updateState(
+      onStateChange,
+      () => isMountedRef.current,
+      "stale_and_updating",
+      stats,
+      {
+        refreshingYears: [
+          ...new Set([...refreshingYears, ...result.queuedYears]),
+        ],
+      },
+    );
   };
 
   useEffect(() => {
@@ -145,7 +205,7 @@ const StatsDashboardLayout = ({
           console.error("Error in loadStats:", error);
           setError(error);
           setIsLoading(false);
-          setIsUpdating(false);
+          setRefreshingYears([]);
         }
       }
     };
@@ -161,9 +221,25 @@ const StatsDashboardLayout = ({
   // Listen for background cache updates
   useEffect(() => {
     const handleCacheUpdate = (event) => {
-      const { data, year, success } = event.detail;
+      const { data, year, success, skipped } = event.detail;
 
+      const nextRefreshingYears =
+        year != null
+          ? refreshingYears.filter((activeYear) => activeYear !== year)
+          : refreshingYears;
+      const nextStateName =
+        nextRefreshingYears.length > 0 ? "stale_and_updating" : "data_loaded";
+
+      // On failure / skip, keep currently shown stats. Real failures (not
+      // force-refresh mulligan skips) sticky-flag the update-error message;
+      // other years keep spinning until popped.
       if (!success || !data || !year) {
+        if (!success && !skipped && year != null) {
+          setHasBackgroundUpdateError(true);
+        }
+        updateState(onStateChange, () => true, nextStateName, stats, {
+          refreshingYears: nextRefreshingYears,
+        });
         return;
       }
 
@@ -175,9 +251,10 @@ const StatsDashboardLayout = ({
       const newCurrentYearLastUpdated =
         year === currentYear ? fetchTimestamp : currentYearLastUpdated;
 
-      updateState(onStateChange, () => true, "data_loaded", updatedStats, {
+      updateState(onStateChange, () => true, nextStateName, updatedStats, {
         lastUpdated: fetchTimestamp,
         currentYearLastUpdated: newCurrentYearLastUpdated,
+        refreshingYears: nextRefreshingYears,
       });
     };
 
@@ -186,7 +263,7 @@ const StatsDashboardLayout = ({
     return () => {
       window.removeEventListener("statsCacheUpdated", handleCacheUpdate);
     };
-  }, [stats, currentYearLastUpdated]);
+  }, [stats, currentYearLastUpdated, refreshingYears]);
 
   const contextValue = {
     binary_sizes,
@@ -287,7 +364,9 @@ const StatsDashboardLayout = ({
             <UpdateStatusMessage
               isUpdating={isUpdating}
               isLoading={isLoading}
+              hasUpdateError={hasBackgroundUpdateError}
               lastUpdated={currentYearLastUpdated || lastUpdated}
+              onRefresh={handleManualRefresh}
               className="rel-mt-2"
             />
             <section className="stats-sidebar-links-container rel-pt-1 rel-mt-1">

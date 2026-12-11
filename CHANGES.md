@@ -3,6 +3,14 @@
 
 # Changes
 
+## 0.10.0 (2026-12-11)
+
+- **Improved background refresh**:
+  - Queue background refresh jobs more often
+  - Ensure that refreshed data is presented without page refresh
+  - Add proper handling of messages for refresh errors
+  - Add proper handling of multiple simultaneous refresh requests
+
 ## 0.9.0 (2026-12-09)
 
 - **Community theming**: Allow community dashboards to pick up

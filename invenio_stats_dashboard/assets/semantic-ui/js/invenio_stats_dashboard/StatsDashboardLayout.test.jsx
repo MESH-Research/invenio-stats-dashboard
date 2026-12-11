@@ -7,16 +7,25 @@
  */
 
 import React from 'react';
-import { render, screen, waitFor, act } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, act } from '@testing-library/react';
 import { StatsDashboardLayout } from './StatsDashboardLayout';
 import { fetchStats, updateState, updateStatsFromCache } from './api/api';
 import { statsApiClient } from './api/api';
+import { forceRefreshCachedStats } from './workers/statsCacheWorker';
 
-// Mock dependencies - Note: statsCacheWorker is imported by api.js, so we mock it there
+// `forceRefreshCachedStats` behavior (force: true, cache keys, CSRF) is covered
+// in workers/statsCacheWorker.test.js against the real manager. Here we only
+// mock the worker-manager boundary so Layout can assert it wires manual refresh.
 jest.mock('./workers/statsCacheWorker', () => ({
   getCachedStats: jest.fn(),
   setCachedStats: jest.fn(),
-  formatCacheTimestamp: jest.fn((timestamp) => timestamp ? new Date(timestamp).toLocaleString() : 'Unknown')
+  forceRefreshCachedStats: jest.fn(() => ({
+    success: true,
+    queuedYears: [2024],
+  })),
+  formatCacheTimestamp: jest.fn((timestamp) =>
+    timestamp ? new Date(timestamp).toLocaleString() : 'Unknown',
+  ),
 }));
 
 // Also mock dates utility since UpdateStatusMessage imports formatCacheTimestamp from there
@@ -207,9 +216,13 @@ const mockTransformedStats = [
 describe('StatsDashboardLayout with caching', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    const { getCachedStats, setCachedStats } = require('./workers/statsCacheWorker');
-    getCachedStats.mockResolvedValue(null);
-    setCachedStats.mockClear();
+    const cacheWorker = require('./workers/statsCacheWorker');
+    cacheWorker.forceRefreshCachedStats.mockImplementation(() => ({
+      success: true,
+      queuedYears: [2024],
+    }));
+    cacheWorker.getCachedStats.mockResolvedValue(null);
+    cacheWorker.setCachedStats.mockClear();
     statsApiClient.getStats.mockResolvedValue(mockRawStats);
     fetchStats.mockImplementation(({ onStateChange, isMounted, useTestData }) => {
       // Simulate the API behavior
@@ -332,7 +345,7 @@ describe('StatsDashboardLayout with caching', () => {
           type: 'stale_and_updating',
           stats: mockTransformedStats,
           isLoading: false,
-          isUpdating: true,
+          refreshingYears: [2024],
           error: null
         });
       }
@@ -344,7 +357,7 @@ describe('StatsDashboardLayout with caching', () => {
             type: 'data_loaded',
             stats: mockTransformedStats,
             isLoading: false,
-            isUpdating: false,
+            refreshingYears: [],
             lastUpdated: Date.now(),
             error: null
           });
@@ -654,6 +667,12 @@ describe('StatsDashboardLayout with caching', () => {
 describe('StatsDashboardLayout - Cache update event handling', () => {
   beforeEach(() => {
     const { updateState, updateStatsFromCache } = require('./api/api');
+    const cacheWorker = require('./workers/statsCacheWorker');
+
+    cacheWorker.forceRefreshCachedStats.mockImplementation(() => ({
+      success: true,
+      queuedYears: [2024],
+    }));
 
     updateState.mockImplementation((onStateChange, isMounted, stateName, stats, additionalProps) => {
       if (onStateChange && (!isMounted || isMounted())) {
@@ -920,8 +939,9 @@ describe('StatsDashboardLayout - Cache update event handling', () => {
     // Wait for event listener to be set up
     await new Promise((resolve) => setTimeout(resolve, 100));
 
-    const { updateStatsFromCache } = require('./api/api');
+    const { updateStatsFromCache, updateState } = require('./api/api');
     updateStatsFromCache.mockClear();
+    updateState.mockClear();
 
     // Simulate invalid cache update event
     const invalidEvent = new CustomEvent('statsCacheUpdated', {
@@ -934,9 +954,153 @@ describe('StatsDashboardLayout - Cache update event handling', () => {
 
     window.dispatchEvent(invalidEvent);
 
-    // Wait a bit to ensure no update happens
+    // Wait a bit to ensure event was processed
     await new Promise((resolve) => setTimeout(resolve, 100));
 
+    // Should not replace stats, but should clear the updating indicator
     expect(updateStatsFromCache).not.toHaveBeenCalled();
+    expect(updateState).toHaveBeenCalledWith(
+      expect.any(Function),
+      expect.any(Function),
+      'data_loaded',
+      expect.anything(),
+      { refreshingYears: [] },
+    );
+  });
+
+  it('manual refresh calls forceRefreshCachedStats for loaded years', async () => {
+    render(
+      <StatsDashboardLayout
+        dashboardConfig={mockDashboardConfig}
+        dashboardType="community"
+        community={mockCommunity}
+        containerClassNames=""
+        sidebarClassNames=""
+        bodyClassNames=""
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Refresh statistics/i })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Refresh statistics/i }));
+
+    expect(forceRefreshCachedStats).toHaveBeenCalledWith(
+      expect.objectContaining({
+        communityId: 'test-community',
+        dashboardType: 'community',
+        dateBasis: 'added',
+        years: [2024],
+      }),
+    );
+    expect(screen.getByText(/Updating data/i)).toBeInTheDocument();
+  });
+
+  it('clears updating indicator when force refresh reports mulligan skip', async () => {
+    const { updateStatsFromCache, updateState } = require('./api/api');
+
+    render(
+      <StatsDashboardLayout
+        dashboardConfig={mockDashboardConfig}
+        dashboardType="community"
+        community={mockCommunity}
+        containerClassNames=""
+        sidebarClassNames=""
+        bodyClassNames=""
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Refresh statistics/i })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Refresh statistics/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Updating data/i)).toBeInTheDocument();
+    });
+
+    updateStatsFromCache.mockClear();
+    updateState.mockClear();
+
+    window.dispatchEvent(
+      new CustomEvent('statsCacheUpdated', {
+        detail: {
+          success: false,
+          skipped: true,
+          reason: 'force_refresh_cooldown',
+          year: 2024,
+          data: null,
+        },
+      }),
+    );
+
+    await waitFor(() => {
+      expect(updateStatsFromCache).not.toHaveBeenCalled();
+      expect(updateState).toHaveBeenCalledWith(
+        expect.any(Function),
+        expect.any(Function),
+        'data_loaded',
+        expect.anything(),
+        { refreshingYears: [] },
+      );
+    });
+
+    expect(screen.queryByText(/Update error/i)).not.toBeInTheDocument();
+  });
+
+  it('shows Update error after a real background refresh failure', async () => {
+    const { updateState } = require('./api/api');
+
+    render(
+      <StatsDashboardLayout
+        dashboardConfig={mockDashboardConfig}
+        dashboardType="community"
+        community={mockCommunity}
+        containerClassNames=""
+        sidebarClassNames=""
+        bodyClassNames=""
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Refresh statistics/i })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Refresh statistics/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Updating data/i)).toBeInTheDocument();
+    });
+
+    updateState.mockClear();
+
+    window.dispatchEvent(
+      new CustomEvent('statsCacheUpdated', {
+        detail: {
+          success: false,
+          error: 'network failed',
+          year: 2024,
+          data: null,
+        },
+      }),
+    );
+
+    await waitFor(() => {
+      expect(updateState).toHaveBeenCalledWith(
+        expect.any(Function),
+        expect.any(Function),
+        'data_loaded',
+        expect.anything(),
+        { refreshingYears: [] },
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Update error/i)).toBeInTheDocument();
+      expect(screen.queryByText(/Updating data/i)).not.toBeInTheDocument();
+    });
   });
 });
+

@@ -6,7 +6,11 @@
 
 import { DASHBOARD_TYPES } from "../constants";
 import { generateTestStatsData } from "../components/test_data";
-import { findMissingBlocks, mergeYearlyStats } from "./yearlyBlockManager";
+import {
+	findMissingBlocks,
+	mergeYearlyStats,
+	replaceYearlyStats,
+} from "./yearlyBlockManager";
 import { getCachedStats, setCachedStats } from "../workers/statsCacheWorker";
 import { statsApiClient, createAxiosWithCSRF } from "./apiClient";
 
@@ -146,7 +150,7 @@ const fetchStatsWithYearlyBlocks = async ({
 }) => {
 	try {
 		updateState(onStateChange, isMounted, "loading_started", currentStats, {
-			isUpdating: currentStats.length > 0,
+			refreshingYears: [],
 		});
 
 		const missingBlocks = findMissingBlocks(startDate, endDate, currentStats);
@@ -154,7 +158,9 @@ const fetchStatsWithYearlyBlocks = async ({
 
 		if (missingBlocks.length === 0) {
 			// All data already in memory, nothing fetched - don't update timestamps
-			updateState(onStateChange, isMounted, "data_loaded", currentStats);
+			updateState(onStateChange, isMounted, "data_loaded", currentStats, {
+				refreshingYears: [],
+			});
 			return {
 				stats: currentStats,
 				// Don't include lastUpdated or currentYearLastUpdated - we didn't fetch anything,
@@ -166,6 +172,7 @@ const fetchStatsWithYearlyBlocks = async ({
 		// Try to load missing blocks from IndexedDB cache first
 		const blocksToFetch = [];
 		const cachedBlocks = [];
+		const refreshingYears = [];
 		let currentYearLastUpdated = null;
 		const currentYear = new Date().getUTCFullYear();
 		const requestCompressedJson = dashboardConfig?.compress_json === true;
@@ -189,24 +196,26 @@ const fetchStatsWithYearlyBlocks = async ({
 			const cacheDuration = performance.now() - cacheStartTime;
 
 			if (cacheResult && cacheResult.data) {
-				const expiredNote = cacheResult.isExpired
-					? " (expired - background update queued)"
+				// Load-time auto-refresh is TTL-gated in the worker; refreshQueued
+				// is true when an UPDATE was queued or is already mid-flight.
+				const refreshQueued = cacheResult.refreshQueued === true;
+				const refreshNote = refreshQueued
+					? " (background refresh queued)"
 					: "";
 				console.log(
-					`Year ${block.year}: Loaded from cache in ${cacheDuration.toFixed(2)}ms (vs ~10-20s from server)${expiredNote}`,
+					`Year ${block.year}: Loaded from cache in ${cacheDuration.toFixed(2)}ms (vs ~10-20s from server)${refreshNote}`,
 				);
 
-				if (cacheResult.isExpired) {
+				// IndexedDB hits paint immediately; mark updating only when a
+				// TTL-expired (or in-flight) worker refresh is outstanding.
+				if (refreshQueued) {
 					blocksAreStale = true;
+					refreshingYears.push(block.year);
 				}
 
-				// Track current year's server fetch time from cache
-				// Only use serverFetchTimestamp if data is not expired (for accurate "last updated" display)
-				if (
-					block.year === currentYear &&
-					cacheResult.serverFetchTimestamp &&
-					!cacheResult.isExpired
-				) {
+				// Track current year's last known server fetch time from cache.
+				// Keep showing the cached timestamp while the background refresh runs.
+				if (block.year === currentYear && cacheResult.serverFetchTimestamp) {
 					if (
 						!currentYearLastUpdated ||
 						cacheResult.serverFetchTimestamp > currentYearLastUpdated
@@ -296,18 +305,23 @@ const fetchStatsWithYearlyBlocks = async ({
 		updateState(onStateChange, isMounted, resultState, updatedStats, {
 			lastUpdated: fetchTimestamp,
 			currentYearLastUpdated: currentYearLastUpdated,
+			refreshingYears: blocksAreStale ? refreshingYears : [],
 		});
 
 		return {
 			stats: updatedStats,
 			lastUpdated: fetchTimestamp,
 			currentYearLastUpdated: currentYearLastUpdated, // Last server fetch time for current year
+			refreshingYears: blocksAreStale ? refreshingYears : [],
 			error: null,
 		};
 	} catch (error) {
 		console.error("Error fetching stats with yearly blocks:", error);
 
-		updateState(onStateChange, isMounted, "error", currentStats, { error });
+		updateState(onStateChange, isMounted, "error", currentStats, {
+			error,
+			refreshingYears: [],
+		});
 
 		return {
 			stats: currentStats,
@@ -591,29 +605,27 @@ const getFormatExtension = (format) => {
 };
 
 /**
- * Update stats data when a background cache update completes
- * This merges the updated data into the current stats array
+ * Update stats data when a background cache update completes.
+ *
+ * Replaces any existing block for the same year so a refresh cannot leave
+ * stale in-memory data while IndexedDB already holds the newer payload.
  *
  * @param {Array} currentStats - Current stats array
  * @param {Object} updatedData - Updated stats data from cache
  * @param {number} year - Year of the updated data
- * @returns {Array} Updated stats array with merged data
+ * @returns {Array} Updated stats array with the year replaced
  */
 const updateStatsFromCache = (currentStats, updatedData, year) => {
 	if (!updatedData || !year) {
 		return currentStats;
 	}
 
-	// Add year property to the updated data
-	const updatedYearlyStats = [
+	return replaceYearlyStats(currentStats, [
 		{
 			...updatedData,
 			year,
 		},
-	];
-
-	// Merge the updated data into current stats
-	return mergeYearlyStats(currentStats, updatedYearlyStats);
+	]);
 };
 
 export {

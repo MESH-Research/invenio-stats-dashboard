@@ -9,6 +9,8 @@
  */
 
 import { getCsrfTokenFromCookie } from "../api/apiClient";
+import { generateCacheKey } from "../utils/statsCacheKey";
+import { createStatsCacheWorker } from "./statsCacheWorkerFactory";
 
 let worker = null;
 let messageIdCounter = 0;
@@ -19,12 +21,8 @@ const pendingMessages = new Map();
  */
 const getWorker = () => {
   if (!worker) {
-    // Create worker from the worker file
-    // import.meta.url points to the bundled location at runtime
     try {
-      worker = new Worker(new URL("./statsCache.worker.js", import.meta.url), {
-        type: "module",
-      });
+      worker = createStatsCacheWorker();
     } catch (error) {
       console.error("Failed to create stats cache worker:", error);
       throw error;
@@ -193,11 +191,12 @@ export const getCachedStats = async (
 
     const duration = performance.now() - startTime;
 
-    // Worker returns { success, data, serverFetchTimestamp, year, isExpired }
-    // We return the full object so API can access serverFetchTimestamp and isExpired
+    // Worker returns { success, data, serverFetchTimestamp, year, isExpired, refreshQueued }
+    // We return the full object so API can access serverFetchTimestamp / refresh flags
     if (result && result.data) {
-      const logMessage = result.isExpired
-        ? `Retrieved expired cached data for: ${normalizedCommunityId} ${dashboardType} ${dateBasis} ${blockStartDate}-${blockEndDate} (${duration.toFixed(2)}ms) - background update queued`
+      const refreshQueued = result.refreshQueued === true;
+      const logMessage = refreshQueued
+        ? `Retrieved cached data for: ${normalizedCommunityId} ${dashboardType} ${dateBasis} ${blockStartDate}-${blockEndDate} (${duration.toFixed(2)}ms) - background refresh queued`
         : `Retrieved cached data for: ${normalizedCommunityId} ${dashboardType} ${dateBasis} ${blockStartDate}-${blockEndDate} (${duration.toFixed(2)}ms)`;
       console.log(logMessage);
       return {
@@ -205,6 +204,7 @@ export const getCachedStats = async (
         serverFetchTimestamp: result.serverFetchTimestamp || null,
         year: result.year || null,
         isExpired: result.isExpired || false,
+        refreshQueued,
       };
     } else {
       console.log(
@@ -216,6 +216,96 @@ export const getCachedStats = async (
     console.warn("Failed to retrieve cached stats data (worker):", error);
     return null;
   }
+};
+
+/**
+ * Force a background refresh for one or more yearly blocks.
+ *
+ * Bypasses IndexedDB TTL. The worker still applies
+ * `FORCE_REFRESH_COOLDOWN_MS` (~60s) so rapid re-clicks do not spam the API.
+ * Results arrive via `statsCacheUpdated` (including skipped cooldown results).
+ *
+ * Fire-and-forget: `UPDATE_CACHED_STATS` responds with `CACHE_UPDATED`, not a
+ * request/response pair, so this does not await completion.
+ *
+ * @param {Object} params
+ * @param {string} [params.communityId]
+ * @param {string} params.dashboardType
+ * @param {string} [params.dateBasis="added"]
+ * @param {number[]} params.years - Calendar years to refresh
+ * @param {boolean} [params.requestCompressedJson=false]
+ * @param {boolean} [params.cacheCompressedJson=false]
+ * @returns {{success: boolean, queuedYears: number[], error?: string}}
+ */
+export const forceRefreshCachedStats = ({
+  communityId,
+  dashboardType,
+  dateBasis = "added",
+  years = [],
+  requestCompressedJson = false,
+  cacheCompressedJson = false,
+} = {}) => {
+  const csrfToken = getCsrfTokenFromCookie();
+  if (!csrfToken) {
+    console.warn("forceRefreshCachedStats: CSRF token unavailable");
+    return {
+      success: false,
+      queuedYears: [],
+      error: "CSRF token unavailable",
+    };
+  }
+
+  const uniqueYears = [
+    ...new Set(
+      (years || []).filter((year) => Number.isInteger(year) && year > 0),
+    ),
+  ];
+  if (uniqueYears.length === 0) {
+    return { success: false, queuedYears: [], error: "No years to refresh" };
+  }
+
+  const normalizedCommunityId = communityId || "global";
+  const workerInstance = getWorker();
+  const queuedYears = [];
+
+  uniqueYears.forEach((year) => {
+    const blockStartDate = `${year}-01-01`;
+    const blockEndDate = `${year}-12-31`;
+    const cacheKey = generateCacheKey(
+      normalizedCommunityId,
+      dashboardType,
+      dateBasis,
+      blockStartDate,
+      blockEndDate,
+    );
+    // Advance the shared counter so these ids cannot collide with a later
+    // sendMessage() pending GET/SET. Do not register pendingMessages: success
+    // replies via CACHE_UPDATED only (thrown errors may still echo `id`).
+    const id = ++messageIdCounter;
+    workerInstance.postMessage({
+      type: "UPDATE_CACHED_STATS",
+      id,
+      params: {
+        communityId: normalizedCommunityId,
+        dashboardType,
+        dateBasis,
+        blockStartDate,
+        blockEndDate,
+        requestCompressedJson,
+        cacheCompressedJson,
+        csrfToken,
+        cacheKey,
+        force: true,
+      },
+    });
+    queuedYears.push(year);
+  });
+
+  console.log(
+    `forceRefreshCachedStats queued ${queuedYears.length} year(s):`,
+    queuedYears,
+  );
+  return { success: true, queuedYears };
 };
 
 /**

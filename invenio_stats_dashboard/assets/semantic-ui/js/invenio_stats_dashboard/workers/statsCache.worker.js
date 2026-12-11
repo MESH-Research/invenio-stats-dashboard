@@ -18,12 +18,17 @@
 import pako from "pako";
 
 import { statsApiClient } from "../api/apiClient";
+import { generateCacheKey } from "../utils/statsCacheKey";
 
 const DB_NAME = "invenio_stats_dashboard";
 const DB_VERSION = 2; // Increment version to add new indices
 const STORE_NAME = "stats_cache";
 const CACHE_EXPIRY_HOURS_CURRENT_YEAR = 1; // 1 hour TTL for current year (data changes hourly)
-const CACHE_EXPIRY_YEARS_PAST = 1; // 1 year TTL for past years (historical data is static)
+// Past years rarely change, but reindexing can rewrite history — refresh weekly.
+const CACHE_EXPIRY_DAYS_PAST = 7;
+// Manual "Last updated" refresh only: ignore rapid re-clicks. Load-time
+// auto-refresh follows IndexedDB TTL instead (`isCacheValid`).
+const FORCE_REFRESH_COOLDOWN_MS = 60 * 1000;
 const MAX_CACHE_ENTRIES = 20; // Maximum number of cached year blocks across all communities/dashboards
 
 /**
@@ -85,26 +90,6 @@ const getDB = () => {
 };
 
 /**
- * Generate cache key for stats data
- * Includes: communityId, dashboardType, dateBasis, blockStartDate, blockEndDate
- */
-const generateCacheKey = (
-  communityId,
-  dashboardType,
-  dateBasis = "added",
-  blockStartDate = null,
-  blockEndDate = null,
-) => {
-  const communityIdShort = communityId ? communityId.substring(0, 8) : "global";
-  const startDateShort = blockStartDate
-    ? blockStartDate.substring(0, 10)
-    : "default";
-  const endDateShort = blockEndDate ? blockEndDate.substring(0, 10) : "default";
-
-  return `isd_${communityIdShort}_${dashboardType}_${dateBasis}_${startDateShort}_${endDateShort}`;
-};
-
-/**
  * Extract year from date string (YYYY-MM-DD format)
  */
 const extractYear = (blockStartDate) => {
@@ -123,8 +108,11 @@ const isCurrentYear = (year) => {
 };
 
 /**
- * Check if cached data is still valid
- * Uses different TTLs: 1 hour for current year, 1 year for past years
+ * Check if cached data is still valid based on year-aware TTL.
+ * Current year: 1 hour. Past years: 7 days (allows reindexed history to land).
+ *
+ * @param {Object} cachedData - Cached data with timestamp and year
+ * @returns {boolean} true if still valid, false if expired
  */
 const isCacheValid = (cachedData) => {
   if (!cachedData || !cachedData.timestamp) {
@@ -134,13 +122,12 @@ const isCacheValid = (cachedData) => {
   const now = Date.now();
   const cacheAge = now - cachedData.timestamp;
 
-  // Determine TTL based on whether it's current year or past year
   const year = cachedData.year;
   const isCurrent = isCurrentYear(year);
 
   const maxAge = isCurrent
-    ? CACHE_EXPIRY_HOURS_CURRENT_YEAR * 60 * 60 * 1000 // 1 hour in milliseconds
-    : CACHE_EXPIRY_YEARS_PAST * 365 * 24 * 60 * 60 * 1000; // 1 year in milliseconds
+    ? CACHE_EXPIRY_HOURS_CURRENT_YEAR * 60 * 60 * 1000
+    : CACHE_EXPIRY_DAYS_PAST * 24 * 60 * 60 * 1000;
 
   return cacheAge < maxAge;
 };
@@ -235,7 +222,20 @@ const handleUpdateCachedStats = async (params) => {
     requestCompressedJson,
     cacheCompressedJson,
     csrfToken, // Token passed from main thread via GET_CACHED_STATS message
+    force = false,
+    cacheKey: providedCacheKey,
   } = params;
+
+  const year = extractYear(blockStartDate);
+  const cacheKey =
+    providedCacheKey ||
+    generateCacheKey(
+      communityId || "global",
+      dashboardType,
+      dateBasis,
+      blockStartDate,
+      blockEndDate,
+    );
 
   if (!csrfToken) {
     console.warn("CSRF token not provided for background cache update");
@@ -243,8 +243,43 @@ const handleUpdateCachedStats = async (params) => {
       success: false,
       error: "CSRF token unavailable",
       data: null,
-      year: extractYear(blockStartDate),
+      year,
+      cacheKey,
     };
+  }
+
+  // Manual refresh mulligan: skip API if this key was fetched recently.
+  // Load-time UPDATEs are already gated by IndexedDB TTL in handleGetCachedStats.
+  if (force) {
+    try {
+      const db = await getDB();
+      const transaction = db.transaction([STORE_NAME], "readonly");
+      const store = transaction.objectStore(STORE_NAME);
+      const record = await new Promise((resolve, reject) => {
+        const request = store.get(cacheKey);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const lastFetch = record?.serverFetchTimestamp || record?.timestamp;
+      if (
+        lastFetch &&
+        Date.now() - lastFetch < FORCE_REFRESH_COOLDOWN_MS
+      ) {
+        return {
+          success: false,
+          skipped: true,
+          reason: "force_refresh_cooldown",
+          data: null,
+          year,
+          cacheKey,
+        };
+      }
+    } catch (error) {
+      console.warn(
+        "force refresh cooldown check failed; proceeding with update:",
+        error,
+      );
+    }
   }
 
   const transformedData = await statsApiClient.getStats(
@@ -256,7 +291,6 @@ const handleUpdateCachedStats = async (params) => {
     requestCompressedJson,
     csrfToken,
   );
-  const year = extractYear(blockStartDate);
 
   const result = await handleSetCachedStats({
     ...params,
@@ -427,11 +461,19 @@ const handleSetCachedStats = async (params) => {
 };
 
 /**
- * Check if an update is in progress for a given cache key
+ * Check if an update is queued or mid-flight for a given cache key.
+ *
+ * Covers both messages still sitting in `messageQueue` and the UPDATE
+ * currently being awaited in `processQueue` (after shift). Prevents a second
+ * GET or force refresh from enqueueing a duplicate fetch for the same key.
+ *
  * @param {string} cacheKey - The cache key to check
  * @returns {boolean} true if an update is in progress, false otherwise
  */
 const updateInProgress = (cacheKey) => {
+  if (activeUpdateCacheKey === cacheKey) {
+    return true;
+  }
   return messageQueue.some(
     (message) =>
       message.type === "UPDATE_CACHED_STATS" &&
@@ -587,6 +629,7 @@ const updateLastAccessed = async (cacheKey) => {
  *     serverFetchTimestamp: number,
  *     year: number,
  *     isExpired: boolean,
+ *     refreshQueued: boolean,
  *   } or
  *   {
  *     success: false,
@@ -633,9 +676,11 @@ const handleGetCachedStats = async (params) => {
 
     const isValid = isCacheValid(record);
 
+    // Load-time auto-refresh follows IndexedDB TTL only. Manual refresh uses
+    // FORCE_REFRESH_COOLDOWN_MS in handleUpdateCachedStats (`force: true`).
+    // Show IndexedDB data immediately; replace when CACHE_UPDATED arrives.
+    let refreshQueued = false;
     if (!isValid && !updateInProgress(cacheKey)) {
-      // Cache is expired - queue background update but still return expired data
-      // negative id numbers to avoid collision with main thread ids
       const updateId = --backgroundUpdateIdCounter;
       messageQueue.push({
         type: "UPDATE_CACHED_STATS",
@@ -646,9 +691,10 @@ const handleGetCachedStats = async (params) => {
         },
       });
       processQueue();
-
-      // Continue to return the expired data so it can be displayed
-      // The UI will show stale data while the background update happens
+      refreshQueued = true;
+    } else if (updateInProgress(cacheKey)) {
+      // Another load already queued or is mid-flight for this key.
+      refreshQueued = true;
     }
 
     const { parsedData, errorMsg } = await processRetrievedData(
@@ -669,6 +715,7 @@ const handleGetCachedStats = async (params) => {
       serverFetchTimestamp: serverFetchTimestamp,
       year: year,
       isExpired: !isValid,
+      refreshQueued,
     };
     return result;
   } catch (error) {
@@ -714,6 +761,8 @@ const handleClearAllCachedStats = async () => {
 const messageQueue = [];
 let isProcessing = false;
 let backgroundUpdateIdCounter = 0; // Counter for background update IDs (uses negative numbers to avoid collision with main thread IDs)
+// Cache key of the UPDATE currently being awaited (null when idle).
+let activeUpdateCacheKey = null;
 
 // Priority: Lower number = higher priority
 const MESSAGE_PRIORITY = {
@@ -752,7 +801,12 @@ const processQueue = async () => {
           result = await handleGetCachedStats(params);
           break;
         case "UPDATE_CACHED_STATS":
-          result = await handleUpdateCachedStats(params);
+          activeUpdateCacheKey = params?.cacheKey || null;
+          try {
+            result = await handleUpdateCachedStats(params);
+          } finally {
+            activeUpdateCacheKey = null;
+          }
           break;
         case "CLEAR_CACHED_STATS_FOR_KEY":
           result = await handleClearCachedStatsForKey(params);
@@ -772,6 +826,7 @@ const processQueue = async () => {
         self.postMessage({ type: "CACHE_UPDATED", result });
       }
     } catch (error) {
+      activeUpdateCacheKey = null;
       self.postMessage({
         id,
         type,
@@ -791,3 +846,46 @@ self.addEventListener("message", (event) => {
 
   processQueue();
 });
+
+/**
+ * Reset module-level worker state between Jest cases.
+ * Not used by the production worker runtime.
+ */
+const __resetWorkerStateForTests = () => {
+  messageQueue.length = 0;
+  isProcessing = false;
+  backgroundUpdateIdCounter = 0;
+  activeUpdateCacheKey = null;
+};
+
+/**
+ * Snapshot of the in-memory message queue for Jest assertions.
+ *
+ * @returns {Array} Shallow copy of queued messages
+ */
+const __getMessageQueueForTests = () => [...messageQueue];
+
+/**
+ * Push a message onto the worker queue without processing it.
+ * Used by Jest to seed in-flight UPDATE dedupe scenarios.
+ *
+ * @param {Object} message - Queue entry (`type`, `id`, `params`)
+ */
+const __enqueueMessageForTests = (message) => {
+  messageQueue.push(message);
+};
+
+// Exported for unit tests (and unused by the webpack worker entry runtime).
+export {
+  CACHE_EXPIRY_DAYS_PAST,
+  FORCE_REFRESH_COOLDOWN_MS,
+  extractYear,
+  isCurrentYear,
+  isCacheValid,
+  handleGetCachedStats,
+  handleSetCachedStats,
+  handleUpdateCachedStats,
+  __resetWorkerStateForTests,
+  __getMessageQueueForTests,
+  __enqueueMessageForTests,
+};

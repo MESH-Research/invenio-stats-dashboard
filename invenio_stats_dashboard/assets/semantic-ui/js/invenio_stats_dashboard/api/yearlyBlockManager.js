@@ -42,6 +42,9 @@ const findMissingBlocks = (startDate, endDate, currentStats) => {
 /**
  * Merge new yearly stats with existing stats array
  *
+ * Only adds years that are not already present. Does not replace existing
+ * yearly blocks — use `replaceYearlyStats` when refreshing a year in place.
+ *
  * @param {Array} currentStats - Array of existing yearly stats objects
  * @param {Array} newYearlyStats - Array of new yearly stats objects
  * @returns {Array} Merged and sorted array of yearly stats objects
@@ -59,4 +62,36 @@ const mergeYearlyStats = (currentStats, newYearlyStats) => {
   return mergedStats.sort((a, b) => a.year - b.year);
 };
 
-export { findMissingBlocks, mergeYearlyStats };
+/**
+ * Replace (or insert) yearly stats blocks by year.
+ *
+ * Used when a background cache refresh returns fresh data for a year that
+ * is already shown in the UI from IndexedDB.
+ *
+ * @param {Array} currentStats - Array of existing yearly stats objects
+ * @param {Array} newYearlyStats - Array of yearly stats objects to upsert
+ * @returns {Array} Sorted array with matching years replaced
+ */
+const replaceYearlyStats = (currentStats, newYearlyStats) => {
+  if (!newYearlyStats || newYearlyStats.length === 0) {
+    return currentStats || [];
+  }
+
+  const replacements = new Map(
+    newYearlyStats
+      .filter((yearStats) => yearStats && yearStats.year != null)
+      .map((yearStats) => [yearStats.year, yearStats]),
+  );
+
+  if (replacements.size === 0) {
+    return currentStats || [];
+  }
+
+  const kept = (currentStats || []).filter(
+    (yearStats) => !replacements.has(yearStats.year),
+  );
+
+  return [...kept, ...replacements.values()].sort((a, b) => a.year - b.year);
+};
+
+export { findMissingBlocks, mergeYearlyStats, replaceYearlyStats };

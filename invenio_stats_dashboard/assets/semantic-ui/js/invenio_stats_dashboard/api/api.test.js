@@ -11,15 +11,11 @@ global.performance = global.performance || {
   now: jest.fn(() => Date.now()),
 };
 
-// Mock dependencies first
+// Mock the IndexedDB worker and HTTP client only. yearlyBlockManager stays real
+// so these tests exercise actual missing-block / merge / replace behavior.
 jest.mock('../workers/statsCacheWorker', () => ({
   getCachedStats: jest.fn(),
   setCachedStats: jest.fn(),
-}));
-
-jest.mock('./yearlyBlockManager', () => ({
-  findMissingBlocks: jest.fn(),
-  mergeYearlyStats: jest.fn(),
 }));
 
 // Mock axios for statsApiClient.getStats
@@ -33,9 +29,8 @@ jest.mock('axios', () => ({
 }));
 
 // Import after mocks
-import { fetchStatsWithYearlyBlocks } from './api';
+import { fetchStatsWithYearlyBlocks, updateStatsFromCache } from './api';
 import { getCachedStats, setCachedStats } from '../workers/statsCacheWorker';
-import { findMissingBlocks, mergeYearlyStats } from './yearlyBlockManager';
 
 // Get statsApiClient from the actual module after import
 import * as apiModule from './api';
@@ -48,20 +43,14 @@ describe('API Cache Integration', () => {
   const currentYear = new Date().getUTCFullYear();
   const pastYear = currentYear - 1;
 
+  // Match yearlyBlockManager's UTC year-block boundaries so cache keys stay stable
+  const yearStart = (year) => new Date(Date.UTC(year, 0, 1));
+  const yearEnd = (year) => new Date(Date.UTC(year, 11, 31));
+
   beforeEach(() => {
     jest.clearAllMocks();
 
-    // Set up mergeYearlyStats mock implementation
-    const { mergeYearlyStats } = require('./yearlyBlockManager');
-    mergeYearlyStats.mockImplementation((currentStats, newYearlyStats) => {
-      const current = Array.isArray(currentStats) ? currentStats : [];
-      const newStats = Array.isArray(newYearlyStats) ? newYearlyStats : [];
-      const flattened = newStats.flat();
-      return [...current, ...flattened];
-    });
-
-    // Set up setCachedStats to return a resolved promise (so .catch() works)
-    const { setCachedStats } = require('../workers/statsCacheWorker');
+    // setCachedStats returns a resolved promise so callers can use .catch()
     setCachedStats.mockResolvedValue({ success: true });
 
     // Mock statsApiClient.getStats for all tests
@@ -69,26 +58,20 @@ describe('API Cache Integration', () => {
     if (statsApiClient.getStats.mockRestore) {
       statsApiClient.getStats.mockRestore();
     }
-    jest.spyOn(statsApiClient, 'getStats').mockImplementation(() => Promise.resolve({
-      recordDeltaDataAdded: {},
-      recordSnapshotDataAdded: {},
-      usageDeltaData: {},
-      usageSnapshotData: {},
-    }));
+    jest.spyOn(statsApiClient, 'getStats').mockImplementation(() =>
+      Promise.resolve({
+        recordDeltaDataAdded: {},
+        recordSnapshotDataAdded: {},
+        usageDeltaData: {},
+        usageSnapshotData: {},
+      }),
+    );
   });
 
   describe('fetchStatsWithYearlyBlocks - Cache First Strategy', () => {
     it('should check cache before making API requests', async () => {
-      const startDate = new Date(`${currentYear}-01-01`);
-      const endDate = new Date(`${currentYear}-12-31`);
-
-      const mockBlock = {
-        year: currentYear,
-        startDate,
-        endDate,
-      };
-
-      findMissingBlocks.mockReturnValue([mockBlock]);
+      const startDate = yearStart(currentYear);
+      const endDate = yearEnd(currentYear);
 
       // Mock cache miss
       getCachedStats.mockResolvedValue(null);
@@ -102,7 +85,7 @@ describe('API Cache Integration', () => {
       };
       statsApiClient.getStats.mockResolvedValueOnce(mockStats);
 
-      const result = await fetchStatsWithYearlyBlocks({
+      await fetchStatsWithYearlyBlocks({
         communityId: mockCommunityId,
         dashboardType: mockDashboardType,
         startDate,
@@ -130,16 +113,8 @@ describe('API Cache Integration', () => {
     });
 
     it('should use cached data when available and valid', async () => {
-      const startDate = new Date(`${pastYear}-01-01`);
-      const endDate = new Date(`${pastYear}-12-31`);
-
-      const mockBlock = {
-        year: pastYear,
-        startDate,
-        endDate,
-      };
-
-      findMissingBlocks.mockReturnValue([mockBlock]);
+      const startDate = yearStart(pastYear);
+      const endDate = yearEnd(pastYear);
 
       // Mock cache hit
       const mockCachedData = {
@@ -153,22 +128,18 @@ describe('API Cache Integration', () => {
         data: mockCachedData,
         serverFetchTimestamp: Date.now() - 1000,
         year: pastYear,
+        refreshQueued: false,
+        isExpired: false,
       });
 
-      let result;
-      try {
-        result = await fetchStatsWithYearlyBlocks({
-          communityId: mockCommunityId,
-          dashboardType: mockDashboardType,
-          startDate,
-          endDate,
-          dateBasis: mockDateBasis,
-          currentStats: [],
-        });
-      } catch (error) {
-        console.error('Test error:', error);
-        throw error;
-      }
+      const result = await fetchStatsWithYearlyBlocks({
+        communityId: mockCommunityId,
+        dashboardType: mockDashboardType,
+        startDate,
+        endDate,
+        dateBasis: mockDateBasis,
+        currentStats: [],
+      });
 
       // Should check cache
       expect(getCachedStats).toHaveBeenCalled();
@@ -179,32 +150,18 @@ describe('API Cache Integration', () => {
       // Should NOT set cache again (already cached)
       expect(setCachedStats).not.toHaveBeenCalled();
 
-      // Should return cached data
-      expect(result).toBeDefined();
-
-
-      expect(result).toHaveProperty('stats');
-
-      // When cached blocks are found, they are merged with currentStats
-      // The cached data is spread with year property: {...mockCachedData, year: pastYear}
-      // mergeYearlyStats should merge this into the stats array
-      expect(result.stats).toBeDefined();
-      expect(Array.isArray(result.stats)).toBe(true);
-      // Should have the cached data with year property
-      expect(result.stats.length).toBeGreaterThan(0);
+      // Cached payload is merged into yearly stats with a year property
+      expect(result.stats).toEqual([
+        expect.objectContaining({
+          ...mockCachedData,
+          year: pastYear,
+        }),
+      ]);
     });
 
     it('should fetch from API when cache miss for current year', async () => {
-      const startDate = new Date(`${currentYear}-01-01`);
-      const endDate = new Date(`${currentYear}-12-31`);
-
-      const mockBlock = {
-        year: currentYear,
-        startDate,
-        endDate,
-      };
-
-      findMissingBlocks.mockReturnValue([mockBlock]);
+      const startDate = yearStart(currentYear);
+      const endDate = yearEnd(currentYear);
 
       // Mock cache miss
       getCachedStats.mockResolvedValue(null);
@@ -251,19 +208,17 @@ describe('API Cache Integration', () => {
         currentYear,
         false, // compressionEnabled (default from empty dashboardConfig)
       );
+      expect(result.stats).toEqual([
+        expect.objectContaining({
+          ...mockStats,
+          year: currentYear,
+        }),
+      ]);
     });
 
     it('should fetch from API when cache miss for past year', async () => {
-      const startDate = new Date(`${pastYear}-01-01`);
-      const endDate = new Date(`${pastYear}-12-31`);
-
-      const mockBlock = {
-        year: pastYear,
-        startDate,
-        endDate,
-      };
-
-      findMissingBlocks.mockReturnValue([mockBlock]);
+      const startDate = yearStart(pastYear);
+      const endDate = yearEnd(pastYear);
 
       // Mock cache miss
       getCachedStats.mockResolvedValue(null);
@@ -277,7 +232,7 @@ describe('API Cache Integration', () => {
       };
       statsApiClient.getStats.mockResolvedValueOnce(mockStats);
 
-      const result = await fetchStatsWithYearlyBlocks({
+      await fetchStatsWithYearlyBlocks({
         communityId: mockCommunityId,
         dashboardType: mockDashboardType,
         startDate,
@@ -300,30 +255,22 @@ describe('API Cache Integration', () => {
     });
 
     it('should set currentYearLastUpdated from cache for current year', async () => {
-      const startDate = new Date(`${currentYear}-01-01`);
-      const endDate = new Date(`${currentYear}-12-31`);
+      const startDate = yearStart(currentYear);
+      const endDate = yearEnd(currentYear);
       const mockServerFetchTime = Date.now() - 5000; // 5 seconds ago
 
-      const mockBlock = {
-        year: currentYear,
-        startDate,
-        endDate,
-      };
-
-      findMissingBlocks.mockReturnValue([mockBlock]);
-
       // Mock cache hit with server fetch timestamp
-      const mockCachedData = {
-        recordDeltaDataAdded: {},
-        recordSnapshotDataAdded: {},
-        usageDeltaData: {},
-        usageSnapshotData: {},
-      };
-
       getCachedStats.mockResolvedValue({
-        data: mockCachedData,
+        data: {
+          recordDeltaDataAdded: {},
+          recordSnapshotDataAdded: {},
+          usageDeltaData: {},
+          usageSnapshotData: {},
+        },
         serverFetchTimestamp: mockServerFetchTime,
         year: currentYear,
+        refreshQueued: false,
+        isExpired: false,
       });
 
       const result = await fetchStatsWithYearlyBlocks({
@@ -338,17 +285,78 @@ describe('API Cache Integration', () => {
       expect(result.currentYearLastUpdated).toBe(mockServerFetchTime);
     });
 
-    it('should set currentYearLastUpdated from API fetch for current year', async () => {
-      const startDate = new Date(`${currentYear}-01-01`);
-      const endDate = new Date(`${currentYear}-12-31`);
+    it('should treat cached years as stale when a background refresh is queued', async () => {
+      const startDate = yearStart(pastYear);
+      const endDate = yearEnd(pastYear);
+      const onStateChange = jest.fn();
 
-      const mockBlock = {
-        year: currentYear,
+      // TTL-expired cache hit: worker returns data immediately and queues UPDATE
+      getCachedStats.mockResolvedValue({
+        data: {
+          recordDeltaDataAdded: {},
+          recordSnapshotDataAdded: {},
+          usageDeltaData: {},
+          usageSnapshotData: {},
+        },
+        serverFetchTimestamp: Date.now() - 1000,
+        year: pastYear,
+        refreshQueued: true,
+        isExpired: true,
+      });
+
+      await fetchStatsWithYearlyBlocks({
+        communityId: mockCommunityId,
+        dashboardType: mockDashboardType,
         startDate,
         endDate,
+        dateBasis: mockDateBasis,
+        currentStats: [],
+        onStateChange,
+        isMounted: () => true,
+      });
+
+      // Cache hit + refreshQueued should paint immediately in "updating" state
+      expect(onStateChange).toHaveBeenCalledWith(
+        expect.objectContaining({
+          isLoading: false,
+          isUpdating: true,
+          refreshingYears: [pastYear],
+        }),
+      );
+    });
+
+    it('updateStatsFromCache replaces an existing year instead of keeping stale data', () => {
+      // Background CACHE_UPDATED must replace in-memory year blocks, not merge-skip them
+      const staleYear = {
+        year: pastYear,
+        recordDeltaDataAdded: { stale: true },
+      };
+      const otherYear = {
+        year: pastYear - 1,
+        recordDeltaDataAdded: { keep: true },
+      };
+      const freshYearData = {
+        recordDeltaDataAdded: { fresh: true },
       };
 
-      findMissingBlocks.mockReturnValue([mockBlock]);
+      const result = updateStatsFromCache(
+        [otherYear, staleYear],
+        freshYearData,
+        pastYear,
+      );
+
+      expect(result).toEqual([
+        otherYear,
+        {
+          ...freshYearData,
+          year: pastYear,
+        },
+      ]);
+    });
+
+    it('should set currentYearLastUpdated from API fetch for current year', async () => {
+      const startDate = yearStart(currentYear);
+      const endDate = yearEnd(currentYear);
 
       // Mock cache miss
       getCachedStats.mockResolvedValue(null);
@@ -382,35 +390,17 @@ describe('API Cache Integration', () => {
       expect(statsApiClient.getStats).toHaveBeenCalled();
 
       // Should have currentYearLastUpdated set from server fetch
-      expect(result).toBeDefined();
-      expect(result.currentYearLastUpdated).toBeDefined();
-      expect(result.currentYearLastUpdated).not.toBeNull();
-      expect(typeof result.currentYearLastUpdated).toBe('number');
       expect(result.currentYearLastUpdated).toBeGreaterThanOrEqual(beforeFetch);
       expect(result.currentYearLastUpdated).toBeLessThanOrEqual(afterFetch);
     });
 
     it('should handle mixed cache hits and misses', async () => {
-      const startDate = new Date(`${pastYear}-01-01`);
-      const endDate = new Date(`${currentYear}-12-31`);
-
-      const pastBlock = {
-        year: pastYear,
-        startDate: new Date(`${pastYear}-01-01`),
-        endDate: new Date(`${pastYear}-12-31`),
-      };
-
-      const currentBlock = {
-        year: currentYear,
-        startDate: new Date(`${currentYear}-01-01`),
-        endDate: new Date(`${currentYear}-12-31`),
-      };
-
-      findMissingBlocks.mockReturnValue([pastBlock, currentBlock]);
+      const startDate = yearStart(pastYear);
+      const endDate = yearEnd(currentYear);
 
       // Mock cache hit for past year, miss for current year
       const mockCachedPastData = {
-        recordDeltaDataAdded: {},
+        recordDeltaDataAdded: { fromCache: true },
         recordSnapshotDataAdded: {},
         usageDeltaData: {},
         usageSnapshotData: {},
@@ -421,12 +411,14 @@ describe('API Cache Integration', () => {
           data: mockCachedPastData,
           serverFetchTimestamp: null,
           year: pastYear,
+          refreshQueued: false,
+          isExpired: false,
         })
         .mockResolvedValueOnce(null); // Cache miss for current year
 
       // Mock API response for current year
       const mockStats = {
-        recordDeltaDataAdded: {},
+        recordDeltaDataAdded: { fromApi: true },
         recordSnapshotDataAdded: {},
         usageDeltaData: {},
         usageSnapshotData: {},
@@ -460,15 +452,17 @@ describe('API Cache Integration', () => {
         currentYear, // Should cache with current year
         false, // compressionEnabled (default from empty dashboardConfig)
       );
+      expect(result.stats.map((block) => block.year)).toEqual([
+        pastYear,
+        currentYear,
+      ]);
     });
 
     it('should not update lastUpdated when all data is cached', async () => {
-      const startDate = new Date(`${pastYear}-01-01`);
-      const endDate = new Date(`${pastYear}-12-31`);
+      const startDate = yearStart(pastYear);
+      const endDate = yearEnd(pastYear);
 
       // No missing blocks - all data already in memory
-      findMissingBlocks.mockReturnValue([]);
-
       const mockCurrentStats = [
         {
           year: pastYear,
@@ -497,19 +491,13 @@ describe('API Cache Integration', () => {
       // Should not update lastUpdated
       expect(result.lastUpdated).toBeUndefined();
       expect(result.currentYearLastUpdated).toBeUndefined();
+      expect(result.stats).toBe(mockCurrentStats);
     });
 
     it('should call getCachedStats with correct parameters', async () => {
-      const startDate = new Date(`${currentYear}-01-01`);
-      const endDate = new Date(`${currentYear}-12-31`);
+      const startDate = yearStart(currentYear);
+      const endDate = yearEnd(currentYear);
 
-      const mockBlock = {
-        year: currentYear,
-        startDate,
-        endDate,
-      };
-
-      findMissingBlocks.mockReturnValue([mockBlock]);
       getCachedStats.mockResolvedValue(null);
       statsApiClient.getStats.mockResolvedValue({
         recordDeltaDataAdded: {},
@@ -539,16 +527,8 @@ describe('API Cache Integration', () => {
     });
 
     it('should handle cache errors gracefully', async () => {
-      const startDate = new Date(`${currentYear}-01-01`);
-      const endDate = new Date(`${currentYear}-12-31`);
-
-      const mockBlock = {
-        year: currentYear,
-        startDate,
-        endDate,
-      };
-
-      findMissingBlocks.mockReturnValue([mockBlock]);
+      const startDate = yearStart(currentYear);
+      const endDate = yearEnd(currentYear);
 
       // Mock cache error - getCachedStats returns null on error (doesn't throw)
       getCachedStats.mockResolvedValue(null);
@@ -583,4 +563,3 @@ describe('API Cache Integration', () => {
     });
   });
 });
-

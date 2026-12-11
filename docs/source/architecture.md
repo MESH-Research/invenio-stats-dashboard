@@ -1056,7 +1056,7 @@ This means that even if a cache write is in progress when a user requests cached
 The cache uses different expiration policies based on data age:
 
 - **Current Year Data**: Expires after 1 hour, reflecting that recent statistics may change as new events are processed
-- **Past Year Data**: Expires after 1 year, since historical data is static and doesn't change
+- **Past Year Data**: Expires after 7 days, so reindexed historical data can land without waiting a full year
 
 **Cache Eviction:**
 
