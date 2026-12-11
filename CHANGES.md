@@ -3,6 +3,12 @@
 
 # Changes
 
+## 0.10.1 (2026-12-11)
+
+- **Index migration**: Ensure a memory limit short circuit during index
+  migration aborts the migration run rather than failing silently (which could
+  result in a wiped source index).
+
 ## 0.10.0 (2026-12-11)
 
 - **Improved background refresh**:

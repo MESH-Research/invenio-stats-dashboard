@@ -7,7 +7,7 @@
 """TypedDict types for the EventReindexingService return values."""
 
 import types
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 
 class HealthCheckResult(TypedDict):
@@ -55,6 +55,10 @@ class MonthlyIndexBatchResult(TypedDict):
     batch_document_ids: list[str]
     previous_batch_ids: set[str] | None
     search_after_point: list[str] | None
+    # Set when the batch stops because memory/OpenSearch health failed. Callers
+    # must not treat this like end-of-data (no alias swap / source delete).
+    health_failed: NotRequired[bool]
+    health_failure_reason: NotRequired[str]
 
 
 class MigrationResult(TypedDict):

@@ -1792,6 +1792,8 @@ class EventReindexingService:
                     "batch_document_ids": [],
                     "previous_batch_ids": set(),
                     "search_after_point": None,
+                    "health_failed": True,
+                    "health_failure_reason": health_check["reason"],
                 }
 
             # Check if source index exists and has documents
@@ -2149,6 +2151,33 @@ class EventReindexingService:
                 current_app.logger.info(
                     f"Total processed so far: {results['processed']} documents"
                 )
+
+                # Health abort is not end-of-data: stop without alias swap / delete.
+                if batch_result.get("health_failed"):
+                    reason = batch_result.get("health_failure_reason") or (
+                        "Health check failed"
+                    )
+                    add_operational_error("health_check", reason)
+                    results["batches_attempted"] = batch_count
+                    results["completed"] = False
+                    results["interrupted"] = True
+                    results["last_processed_id"] = last_processed_id
+                    results["total_time"] = str(
+                        arrow.utcnow() - arrow.get(results["start_time"])
+                    )
+                    if last_processed_id and last_processed_timestamp:
+                        self.reindexing_bookmark_api.set_bookmark(
+                            f"{event_type}-{month}-reindexing",
+                            last_processed_id,
+                            last_processed_timestamp,
+                        )
+                    current_app.logger.error(
+                        f"Migration interrupted by health check for "
+                        f"{event_type}-{month}: {reason}. "
+                        f"Processed {results['processed']} records; "
+                        f"source index left unchanged."
+                    )
+                    return results
 
                 if processed_count > 0:
                     results["processed"] += processed_count
