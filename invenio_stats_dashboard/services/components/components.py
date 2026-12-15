@@ -200,25 +200,46 @@ def update_community_events_deletion_fields(
         )
 
 
+def event_dates_match(current_date: str | None, new_date: str) -> bool:
+    """Return True when two event timestamps represent the same instant.
+
+    Args:
+        current_date: Existing timestamp from a community event, if any.
+        new_date: Target timestamp.
+
+    Returns:
+        True if the timestamps match as strings or as parsed datetimes.
+    """
+    if current_date == new_date:
+        return True
+    if not current_date:
+        return False
+    try:
+        return arrow.get(current_date) == arrow.get(new_date)
+    except (arrow.parser.ParserError, ValueError, TypeError):
+        return False
+
+
 def update_community_events_created_date(
     record_id: str,
     new_created_date: str,
-    update_event_date: bool = True,
-) -> None:
-    """Update event_date and record_created_date for all community events of a record.
+    dry_run: bool = False,
+) -> dict[str, int]:
+    """Set event_date and record_created_date on a record's added community events.
 
-    This function is used when a record's created date is updated to ensure that
-    all community events in the stats-community-events index reflect the new date.
-
-    By default, this function updates both event_date and record_created_date to
-    the new created date. If update_event_date is False, only the record_created_date
-    is updated.
+    For each `added` event, rewrite `event_date` and `record_created_date` when
+    that field differs from `new_created_date`. Skip the write when both fields
+    already equal the target.
 
     Args:
         record_id: The record ID
         new_created_date: The new created date in ISO format
-        update_event_date: If True, update both event_date and record_created_date.
-                          If False, update only record_created_date.
+        dry_run: If True, count matching events without writing.
+
+    Returns:
+        Mapping of community ID to the number of that record's `added` events
+        rewritten, or that a dry run would rewrite. Communities with no
+        rewritten event are omitted.
     """
     client = current_search_client
     search_index = prefix_index("stats-community-events")
@@ -236,52 +257,69 @@ def update_community_events_created_date(
         "size": 1000,
     }
 
+    updated_count = 0
+    updated_by_community: dict[str, int] = {}
     try:
         result = client.search(index=search_index, body=query)
 
         if result["hits"]["total"]["value"] > 0:
-            updated_count = 0
             for hit in result["hits"]["hits"]:
                 event_id = hit["_id"]
                 event_source = hit["_source"]
+                community_id = event_source.get("community_id")
                 current_event_date = event_source.get("event_date")
                 current_record_created_date = event_source.get("record_created_date")
-                # community_id = event_source.get("community_id")  # Unused variable
 
-                # Check if we need to update record_created_date
-                should_update_record_created = (
-                    current_record_created_date != new_created_date
+                should_update_record_created = not event_dates_match(
+                    current_record_created_date, new_created_date
+                )
+                should_update_event_date = not event_dates_match(
+                    current_event_date, new_created_date
                 )
 
-                # Update if record_created_date needs updating
-                if should_update_record_created:
-                    actual_index = hit["_index"]
+                if not should_update_record_created and not should_update_event_date:
+                    continue
 
-                    update_doc = {
-                        "doc": {
-                            "record_created_date": new_created_date,
-                            "updated_timestamp": (
-                                arrow.utcnow().format("YYYY-MM-DDTHH:mm:ss.SSS")
-                            ),
-                        }
-                    }
-
-                    # Optionally update event_date if the flag is True
-                    if update_event_date and current_event_date != new_created_date:
-                        update_doc["doc"]["event_date"] = new_created_date
-
-                    try:
-                        client.update(index=actual_index, id=event_id, body=update_doc)
-                        updated_count += 1
-                    except Exception as e:
-                        current_app.logger.error(
-                            f"Error updating event {event_id}: {e}"
+                if dry_run:
+                    updated_count += 1
+                    if community_id:
+                        updated_by_community[community_id] = (
+                            updated_by_community.get(community_id, 0) + 1
                         )
+                    continue
+
+                actual_index = hit["_index"]
+                update_doc: dict[str, Any] = {
+                    "doc": {
+                        "updated_timestamp": (
+                            arrow.utcnow().format("YYYY-MM-DDTHH:mm:ss.SSS")
+                        ),
+                    }
+                }
+                if should_update_record_created:
+                    update_doc["doc"]["record_created_date"] = new_created_date
+                if should_update_event_date:
+                    update_doc["doc"]["event_date"] = new_created_date
+
+                try:
+                    client.update(index=actual_index, id=event_id, body=update_doc)
+                    updated_count += 1
+                    if community_id:
+                        updated_by_community[community_id] = (
+                            updated_by_community.get(community_id, 0) + 1
+                        )
+                except Exception as e:
+                    current_app.logger.error(f"Error updating event {event_id}: {e}")
+
+            if updated_count and not dry_run:
+                client.indices.refresh(index=f"*{search_index}*")
 
     except Exception as e:
         current_app.logger.error(
             f"Error updating created date for all events of record {record_id}: {e}"
         )
+
+    return updated_by_community
 
 
 def update_community_events_index(

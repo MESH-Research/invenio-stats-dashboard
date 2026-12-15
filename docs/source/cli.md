@@ -711,6 +711,36 @@ invenio community-stats community-events status --community-id my-community --co
 invenio community-stats community-events status --start-date 2024-01-01 --end-date 2024-01-31
 ```
 
+#### `community-events backdate`
+
+Backdate `added` community-event dates for records currently in one community, then rebuild that community's aggregations and Redis cache objects.
+
+For each record in the community, `event_date` and `record_created_date` on every `added` event for that record are set to the record's `created` timestamp. That includes events for other communities the record belongs to and the `global` event. Statistics and cache objects are then regenerated for the requested community, `global`, and any other community whose added events were rewritten. Aggregation is looped in `COMMUNITY_STATS_CATCHUP_INTERVAL` windows so historical ranges are fully rebuilt.
+
+```bash
+invenio community-stats community-events backdate --community-id <uuid-or-slug> [OPTIONS]
+```
+
+**Options:**
+
+- `--community-id`: UUID or slug of the community whose records should be backdated. Required.
+- `--dry-run`: Show what would be updated without changing events, aggregations, or cache.
+- `--force`: Bypass scheduled aggregation and cache task disable flags.
+- `--verbose`: Show detailed aggregation output.
+
+**Examples:**
+
+```bash
+# Backdate added dates, then rebuild stats and cache
+invenio community-stats community-events backdate --community-id my-community
+
+# Preview the records and communities that would be rebuilt
+invenio community-stats community-events backdate --community-id my-community --dry-run
+
+# Run even if scheduled stats tasks are disabled
+invenio community-stats community-events backdate --community-id my-community --force --verbose
+```
+
 #### `community-events generate-background`
 
 Start community event generation in the background with full process management capabilities.

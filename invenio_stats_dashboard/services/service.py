@@ -26,7 +26,10 @@ from ..tasks.aggregation_tasks import (
     CommunityStatsAggregationTask,
     aggregate_community_record_stats,
 )
-from .components import update_community_events_index
+from .components import (
+    update_community_events_created_date,
+    update_community_events_index,
+)
 
 
 class CommunityStatsService:
@@ -447,6 +450,67 @@ class CommunityStatsService:
 
         current_app.logger.info(f"Total records processed: {records_processed}")
         return records_processed, new_events_created, old_events_found
+
+    def backdate_record_community_events(
+        self,
+        community_id: str,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """Backdate added community events for records currently in one community.
+
+        For each published record in `community_id`, this calls
+        `update_community_events_created_date` with the record's `created`
+        timestamp so every `added` event for that record, including other
+        communities and the `global` event, matches that date.
+
+        Args:
+            community_id: Community UUID whose current records should be processed.
+            dry_run: If True, report what would change without writing.
+
+        Returns:
+            Summary with record counts, event counts, events updated per
+            community, affected community IDs, and the earliest record
+            `created` date.
+        """
+        record_search = Search(
+            using=self.client, index=prefix_index("rdmrecords-records")
+        ).filter("term", **{"parent.communities.ids": community_id})
+
+        records_processed = 0
+        events_updated = 0
+        updated_by_community: dict[str, int] = {}
+        earliest_created: str | None = None
+        affected_community_ids: set[str] = {community_id, "global"}
+
+        for result in record_search.scan():
+            record_id = result["id"]
+            record_created = result["created"]
+            records_processed += 1
+
+            if earliest_created is None or arrow.get(record_created) < arrow.get(
+                earliest_created
+            ):
+                earliest_created = record_created
+
+            update_result = update_community_events_created_date(
+                record_id=record_id,
+                new_created_date=record_created,
+                dry_run=dry_run,
+            )
+            for cid, count in update_result.items():
+                updated_by_community[cid] = updated_by_community.get(cid, 0) + count
+                events_updated += count
+            affected_community_ids.update(update_result)
+
+        return {
+            "community_id": community_id,
+            "records_processed": records_processed,
+            "events_updated": events_updated,
+            "updated_by_community": dict(sorted(updated_by_community.items())),
+            "earliest_created": earliest_created,
+            "affected_community_ids": sorted(affected_community_ids),
+            "dry_run": dry_run,
+        }
 
     def read_stats(
         self,

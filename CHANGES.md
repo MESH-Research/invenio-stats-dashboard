@@ -3,6 +3,20 @@
 
 # Changes
 
+## 0.11.0 (2026-12-15)
+
+- **Backdating community inclusion events**: Add service method and cli to
+  backdate community event dates
+  - Allows for cases like importing records with back-dated creation/inclusion
+    history, where we want to push back the dates for the community event
+    records that were initially recorded.
+  - Includes
+    - a CLI command as well as
+    - a new CommunityStatsService.backdate_record_community_events() method
+    - updates to the update_community_events_created_date function to include
+      updating the event_date as well as the record_created_date
+    - related tests and test fixture updates
+
 ## 0.10.1 (2026-12-11)
 
 - **Index migration**: Ensure a memory limit short circuit during index

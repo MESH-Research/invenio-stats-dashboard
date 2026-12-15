@@ -12,13 +12,20 @@ This module provides CLI commands for generating community events that track
 when records are added to or removed from communities.
 """
 
+import arrow
 import click
+from flask import current_app
 from flask.cli import with_appcontext
 from halo import Halo
+from invenio_access.permissions import system_identity
+from invenio_communities.proxies import current_communities
 
 from ..proxies import current_community_stats_service
+from ..services.cached_response_service import CachedResponseService
 from ..utils.process_manager import ProcessManager
-from .core_cli import check_stats_enabled
+from .cache_cli import check_scheduled_tasks_enabled as check_cache_tasks_enabled
+from .cache_cli import report_results
+from .core_cli import check_scheduled_tasks_enabled, check_stats_enabled
 
 
 @click.group(name="community-events")
@@ -407,3 +414,176 @@ def generate_community_events_background_command(
     except Exception as e:
         click.echo(f"Unexpected error: {e}")
         return 1
+
+
+def _aggregate_communities_until_caught_up(
+    community_ids: list[str],
+    start_date: str,
+    verbose: bool,
+) -> None:
+    """Re-aggregate communities from `start_date` through today.
+
+    Aggregation is limited to `COMMUNITY_STATS_CATCHUP_INTERVAL` days per
+    pass, so this loops until the full range is covered.
+
+    Args:
+        community_ids: Community UUIDs, including `global` when needed.
+        start_date: Earliest date to aggregate, as an ISO timestamp or date.
+        verbose: Whether to request verbose aggregation output.
+    """
+    catchup_interval = current_app.config.get("COMMUNITY_STATS_CATCHUP_INTERVAL", 365)
+    cursor = arrow.get(start_date).floor("day")
+    today = arrow.utcnow().floor("day")
+
+    while cursor <= today:
+        window_end = cursor.shift(days=catchup_interval)
+        if window_end > today:
+            window_end = today
+        click.echo(
+            f"Aggregating {', '.join(community_ids)} from "
+            f"{cursor.format('YYYY-MM-DD')} to {window_end.format('YYYY-MM-DD')}..."
+        )
+        current_community_stats_service.aggregate_stats(
+            community_ids=community_ids,
+            start_date=cursor.format("YYYY-MM-DD"),
+            end_date=window_end.format("YYYY-MM-DD"),
+            eager=True,
+            update_bookmark=True,
+            ignore_bookmark=True,
+            verbose=verbose,
+        )
+        cursor = window_end.shift(days=1).floor("day")
+
+
+@community_events_cli.command(name="backdate")
+@click.option(
+    "--community-id",
+    required=True,
+    help="UUID or slug of the community whose records should be backdated.",
+)
+@click.option(
+    "--dry-run",
+    is_flag=True,
+    default=False,
+    help="Show what would be updated without changing events, stats, or cache.",
+)
+@click.option(
+    "--force",
+    is_flag=True,
+    default=False,
+    help="Bypass scheduled aggregation and cache task disable flags.",
+)
+@click.option(
+    "-v",
+    "--verbose",
+    is_flag=True,
+    default=False,
+    help="Show detailed aggregation output.",
+)
+@with_appcontext
+def backdate_community_events_command(
+    community_id: str,
+    dry_run: bool,
+    force: bool,
+    verbose: bool,
+) -> None:
+    r"""Backdate community-added events, then rebuild stats and Redis cache.
+
+    For every record currently in the given community, this sets `event_date`
+    and `record_created_date` on all of that record's `added` events, including
+    other communities and the `global` event, to the record's `created`
+    timestamp. It then re-aggregates statistics and regenerates Redis cache
+    objects for the requested community, `global`, and any other community
+    whose added events were rewritten.
+
+    Raises:
+        click.ClickException: If the community cannot be resolved, stats are
+            disabled, or scheduled aggregation/cache tasks are disabled without
+            `--force`.
+
+    Examples:
+    \b
+    - invenio community-stats community-events backdate \\
+      --community-id my-community
+    - invenio community-stats community-events backdate \\
+      --community-id my-community --dry-run
+    - invenio community-stats community-events backdate \\
+      --community-id my-community --force --verbose
+    """
+    check_stats_enabled()
+    if not dry_run:
+        if not force:
+            check_scheduled_tasks_enabled(command="aggregate")
+            check_cache_tasks_enabled(command="cache")
+        else:
+            current_app.logger.info(
+                "Bypassing scheduled aggregation and cache task checks "
+                "due to --force."
+            )
+
+    try:
+        community = current_communities.service.read(
+            system_identity, id_=community_id
+        )
+    except Exception as e:
+        raise click.ClickException(
+            f"Community '{community_id}' not found: {e}"
+        ) from e
+
+    resolved_id = str(community.id)
+    slug = str(community.data.get("slug") or "")
+
+    click.echo(
+        f"Backdating community-added events for records in "
+        f"{slug or resolved_id} ({resolved_id})"
+    )
+    if dry_run:
+        click.echo("Dry run: no events, aggregations, or cache entries will change.")
+
+    with Halo(text="Updating community-added dates...", spinner="dots"):
+        summary = (
+            current_community_stats_service.backdate_record_community_events(
+                community_id=resolved_id,
+                dry_run=dry_run,
+            )
+        )
+
+    click.echo(f"  Records processed: {summary['records_processed']:,}")
+    if dry_run:
+        click.echo(f"  Added events needing update: {summary['events_updated']:,}")
+    else:
+        click.echo(f"  Added events updated: {summary['events_updated']:,}")
+    click.echo(
+        "  Communities to rebuild: "
+        + ", ".join(summary["affected_community_ids"])
+    )
+
+    if summary["records_processed"] == 0:
+        click.echo("No records found in this community. Nothing to rebuild.")
+        return
+
+    rebuild_ids = summary["affected_community_ids"]
+    start_date = summary["earliest_created"] or arrow.utcnow().isoformat()
+
+    if dry_run:
+        click.echo(
+            "Would re-aggregate stats and regenerate Redis cache for: "
+            + ", ".join(rebuild_ids)
+        )
+        return
+
+    _aggregate_communities_until_caught_up(
+        community_ids=rebuild_ids,
+        start_date=start_date,
+        verbose=verbose,
+    )
+
+    click.echo("Regenerating Redis stats cache...")
+    cache_service = CachedResponseService()
+    cache_results = cache_service.create(
+        community_ids=rebuild_ids,
+        years="auto",
+        overwrite=True,
+    )
+    report_results(cache_results)
+    click.echo("Backdate, aggregation, and cache rebuild complete.")
