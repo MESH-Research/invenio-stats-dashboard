@@ -741,6 +741,37 @@ invenio community-stats community-events backdate --community-id my-community --
 invenio community-stats community-events backdate --community-id my-community --force --verbose
 ```
 
+#### `community-events rebuild`
+
+Drop one community's `added` and `removed` events, recreate an `added` event for each record currently in that community, then rebuild that community's aggregations and Redis cache objects.
+
+Recreated events use the record `created` timestamp. Events for other communities and the `global` event are left unchanged. Aggregation is looped in `COMMUNITY_STATS_CATCHUP_INTERVAL` windows so historical ranges are fully rebuilt.
+
+```bash
+invenio community-stats community-events rebuild --community-id <uuid-or-slug> [OPTIONS]
+```
+
+**Options:**
+
+- `--community-id`: UUID or slug of the community whose events should be rebuilt. Required.
+- `--dry-run`: Show what would be deleted and recreated without changing events, aggregations, or cache.
+- `--force`: Bypass scheduled aggregation and cache task disable flags.
+- `--verbose`: Show detailed aggregation output.
+- `--yes-i-know`: Skip the confirmation prompt. Required for non-interactive use.
+
+**Examples:**
+
+```bash
+# Rebuild add/remove events, then rebuild stats and cache
+invenio community-stats community-events rebuild --community-id my-community --yes-i-know
+
+# Preview the events and records that would be rebuilt
+invenio community-stats community-events rebuild --community-id my-community --dry-run --yes-i-know
+
+# Run even if scheduled stats tasks are disabled
+invenio community-stats community-events rebuild --community-id my-community --force --verbose --yes-i-know
+```
+
 #### `community-events generate-background`
 
 Start community event generation in the background with full process management capabilities.

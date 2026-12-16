@@ -929,6 +929,33 @@ invenio<span class="w"> </span>community-stats<span class="w"> </span>community-
 </pre></div>
 </div>
 </section>
+<section id="community-events-rebuild">
+<h3><code class="docutils literal notranslate"><span class="pre">community-events</span> <span class="pre">rebuild</span></code><a class="headerlink" href="#community-events-rebuild" title="Link to this heading">¶</a></h3>
+<p>Drop one community’s <code class="docutils literal notranslate"><span class="pre">added</span></code> and <code class="docutils literal notranslate"><span class="pre">removed</span></code> events, recreate an <code class="docutils literal notranslate"><span class="pre">added</span></code> event for each record currently in that community, then rebuild that community’s aggregations and Redis cache objects.</p>
+<p>Recreated events use the record <code class="docutils literal notranslate"><span class="pre">created</span></code> timestamp. Events for other communities and the <code class="docutils literal notranslate"><span class="pre">global</span></code> event are left unchanged. Aggregation is looped in <code class="docutils literal notranslate"><span class="pre">COMMUNITY_STATS_CATCHUP_INTERVAL</span></code> windows so historical ranges are fully rebuilt.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>invenio<span class="w"> </span>community-stats<span class="w"> </span>community-events<span class="w"> </span>rebuild<span class="w"> </span>--community-id<span class="w"> </span>&lt;uuid-or-slug&gt;<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span>
+</pre></div>
+</div>
+<p><strong>Options:</strong></p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">--community-id</span></code>: UUID or slug of the community whose events should be rebuilt. Required.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">--dry-run</span></code>: Show what would be deleted and recreated without changing events, aggregations, or cache.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">--force</span></code>: Bypass scheduled aggregation and cache task disable flags.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">--verbose</span></code>: Show detailed aggregation output.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">--yes-i-know</span></code>: Skip the confirmation prompt. Required for non-interactive use.</p></li>
+</ul>
+<p><strong>Examples:</strong></p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># Rebuild add/remove events, then rebuild stats and cache</span>
+invenio<span class="w"> </span>community-stats<span class="w"> </span>community-events<span class="w"> </span>rebuild<span class="w"> </span>--community-id<span class="w"> </span>my-community<span class="w"> </span>--yes-i-know
+
+<span class="c1"># Preview the events and records that would be rebuilt</span>
+invenio<span class="w"> </span>community-stats<span class="w"> </span>community-events<span class="w"> </span>rebuild<span class="w"> </span>--community-id<span class="w"> </span>my-community<span class="w"> </span>--dry-run<span class="w"> </span>--yes-i-know
+
+<span class="c1"># Run even if scheduled stats tasks are disabled</span>
+invenio<span class="w"> </span>community-stats<span class="w"> </span>community-events<span class="w"> </span>rebuild<span class="w"> </span>--community-id<span class="w"> </span>my-community<span class="w"> </span>--force<span class="w"> </span>--verbose<span class="w"> </span>--yes-i-know
+</pre></div>
+</div>
+</section>
 <section id="community-events-generate-background">
 <h3><code class="docutils literal notranslate"><span class="pre">community-events</span> <span class="pre">generate-background</span></code><a class="headerlink" href="#community-events-generate-background" title="Link to this heading">¶</a></h3>
 <p>Start community event generation in the background with full process management capabilities.</p>
@@ -1359,6 +1386,7 @@ invenio<span class="w"> </span>community-stats<span class="w"> </span>processes<
 <li><a class="reference internal" href="#community-events-generate"><code class="docutils literal notranslate"><span class="pre">community-events</span> <span class="pre">generate</span></code></a></li>
 <li><a class="reference internal" href="#community-events-status"><code class="docutils literal notranslate"><span class="pre">community-events</span> <span class="pre">status</span></code></a></li>
 <li><a class="reference internal" href="#community-events-backdate"><code class="docutils literal notranslate"><span class="pre">community-events</span> <span class="pre">backdate</span></code></a></li>
+<li><a class="reference internal" href="#community-events-rebuild"><code class="docutils literal notranslate"><span class="pre">community-events</span> <span class="pre">rebuild</span></code></a></li>
 <li><a class="reference internal" href="#community-events-generate-background"><code class="docutils literal notranslate"><span class="pre">community-events</span> <span class="pre">generate-background</span></code></a></li>
 </ul>
 </li>
