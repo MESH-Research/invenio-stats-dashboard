@@ -512,6 +512,119 @@ class CommunityStatsService:
             "dry_run": dry_run,
         }
 
+    def rebuild_community_events(
+        self,
+        community_id: str,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """Drop and recreate community add/remove events for one community.
+
+        Deletes every `added` and `removed` document for `community_id` in
+        `stats-community-events`, then writes one `added` event for each
+        record currently in that community. Event dates use the record
+        `created` timestamp. Soft-deleted records keep `is_deleted`.
+
+        Args:
+            community_id: Community UUID whose events should be rebuilt.
+            dry_run: If True, report what would change without writing.
+
+        Returns:
+            Summary with deleted and created counts, records processed, and
+            the earliest date needed to rebuild aggregations.
+        """
+        event_index = prefix_index("stats-community-events")
+        event_query = {
+            "bool": {
+                "must": [
+                    {"term": {"community_id": community_id}},
+                    {"terms": {"event_type": ["added", "removed"]}},
+                ]
+            }
+        }
+        events_deleted = 0
+        earliest_event: str | None = None
+        if self.client.indices.exists_alias(name=event_index):
+            event_search = self.client.search(
+                index=event_index,
+                body={
+                    "query": event_query,
+                    "size": 0,
+                    "track_total_hits": True,
+                    "aggs": {"min_event_date": {"min": {"field": "event_date"}}},
+                },
+            )
+            total = event_search["hits"]["total"]
+            events_deleted = int(
+                total["value"] if isinstance(total, dict) else total
+            )
+            min_bucket = (event_search.get("aggregations") or {}).get(
+                "min_event_date"
+            ) or {}
+            earliest_event = min_bucket.get("value_as_string") or min_bucket.get(
+                "value"
+            )
+            if earliest_event is not None:
+                earliest_event = str(earliest_event)
+
+        if not dry_run and self.client.indices.exists_alias(name=event_index):
+            delete_result = self.client.delete_by_query(
+                index=event_index,
+                body={"query": event_query},
+                refresh=True,
+                conflicts="proceed",
+            )
+            events_deleted = int(delete_result.get("deleted") or 0)
+
+        record_search = Search(
+            using=self.client, index=prefix_index("rdmrecords-records")
+        ).filter("term", **{"parent.communities.ids": community_id})
+
+        records_processed = 0
+        earliest_created: str | None = None
+        for result in record_search.scan():
+            record_created = result["created"]
+            records_processed += 1
+            if earliest_created is None or arrow.get(record_created) < arrow.get(
+                earliest_created
+            ):
+                earliest_created = record_created
+
+            if dry_run:
+                continue
+
+            record_data = result.to_dict()
+            update_community_events_index(
+                record_id=str(result["id"]),
+                community_ids_to_add=[community_id],
+                timestamp=record_created,
+                record_created_date=record_created,
+                record_published_date=(record_data.get("metadata") or {}).get(
+                    "publication_date"
+                ),
+                is_deleted=bool(record_data.get("is_deleted")),
+                client=self.client,
+            )
+
+        if not dry_run and self.client.indices.exists_alias(name=event_index):
+            self.client.indices.refresh(index=event_index)
+
+        earliest_rebuild = earliest_created
+        if earliest_event and (
+            earliest_rebuild is None
+            or arrow.get(earliest_event) < arrow.get(earliest_rebuild)
+        ):
+            earliest_rebuild = earliest_event
+
+        return {
+            "community_id": community_id,
+            "events_deleted": events_deleted,
+            "records_processed": records_processed,
+            "events_created": records_processed,
+            "earliest_created": earliest_created,
+            "earliest_rebuild": earliest_rebuild,
+            "dry_run": dry_run,
+        }
+
     def read_stats(
         self,
         community_id: str,

@@ -8,8 +8,9 @@
 
 """Community events CLI commands for generating and managing community events.
 
-This module provides CLI commands for generating community events that track
-when records are added to or removed from communities.
+This module provides CLI commands for generating, backdating, and rebuilding
+community events that track when records are added to or removed from
+communities.
 """
 
 import arrow
@@ -19,6 +20,7 @@ from flask.cli import with_appcontext
 from halo import Halo
 from invenio_access.permissions import system_identity
 from invenio_communities.proxies import current_communities
+from invenio_search.cli import abort_if_false
 
 from ..proxies import current_community_stats_service
 from ..services.cached_response_service import CachedResponseService
@@ -587,3 +589,136 @@ def backdate_community_events_command(
     )
     report_results(cache_results)
     click.echo("Backdate, aggregation, and cache rebuild complete.")
+
+
+@community_events_cli.command(name="rebuild")
+@click.option(
+    "--community-id",
+    required=True,
+    help="UUID or slug of the community whose add/remove events should be rebuilt.",
+)
+@click.option(
+    "--dry-run",
+    is_flag=True,
+    default=False,
+    help="Show what would be updated without changing events, stats, or cache.",
+)
+@click.option(
+    "--force",
+    is_flag=True,
+    default=False,
+    help="Bypass scheduled aggregation and cache task disable flags.",
+)
+@click.option(
+    "-v",
+    "--verbose",
+    is_flag=True,
+    default=False,
+    help="Show detailed aggregation output.",
+)
+@click.option(
+    "--yes-i-know",
+    is_flag=True,
+    callback=abort_if_false,
+    expose_value=False,
+    prompt=(
+        "Do you know that you are going to permanently drop and recreate "
+        "this community's add/remove events?"
+    ),
+    help="Skip the confirmation prompt (required for non-interactive use).",
+)
+@with_appcontext
+def rebuild_community_events_command(
+    community_id: str,
+    dry_run: bool,
+    force: bool,
+    verbose: bool,
+) -> None:
+    r"""Drop and recreate one community's add/remove events, then rebuild stats.
+
+    Deletes `added` and `removed` events for the given community, writes a new
+    `added` event for each record currently in that community, then
+    re-aggregates statistics and regenerates Redis cache objects for the
+    community.
+
+    Raises:
+        click.ClickException: If the community cannot be resolved, stats are
+            disabled, or scheduled aggregation/cache tasks are disabled without
+            `--force`.
+
+    Examples:
+    \b
+    - invenio community-stats community-events rebuild \\
+      --community-id my-community --yes-i-know
+    - invenio community-stats community-events rebuild \\
+      --community-id my-community --dry-run --yes-i-know
+    - invenio community-stats community-events rebuild \\
+      --community-id my-community --force --verbose --yes-i-know
+    """
+    check_stats_enabled()
+    if not dry_run:
+        if not force:
+            check_scheduled_tasks_enabled(command="aggregate")
+            check_cache_tasks_enabled(command="cache")
+        else:
+            current_app.logger.info(
+                "Bypassing scheduled aggregation and cache task checks "
+                "due to --force."
+            )
+
+    try:
+        community = current_communities.service.read(
+            system_identity, id_=community_id
+        )
+    except Exception as e:
+        raise click.ClickException(
+            f"Community '{community_id}' not found: {e}"
+        ) from e
+
+    resolved_id = str(community.id)
+    slug = str(community.data.get("slug") or "")
+
+    click.echo(
+        f"Rebuilding community add/remove events for "
+        f"{slug or resolved_id} ({resolved_id})"
+    )
+    if dry_run:
+        click.echo("Dry run: no events, aggregations, or cache entries will change.")
+
+    with Halo(text="Rebuilding community events...", spinner="dots"):
+        summary = current_community_stats_service.rebuild_community_events(
+            community_id=resolved_id,
+            dry_run=dry_run,
+        )
+
+    if dry_run:
+        click.echo(f"  Events to delete: {summary['events_deleted']:,}")
+        click.echo(f"  Added events to create: {summary['events_created']:,}")
+    else:
+        click.echo(f"  Events deleted: {summary['events_deleted']:,}")
+        click.echo(f"  Added events created: {summary['events_created']:,}")
+    click.echo(f"  Records processed: {summary['records_processed']:,}")
+
+    start_date = summary["earliest_rebuild"] or arrow.utcnow().isoformat()
+    if dry_run:
+        click.echo(
+            f"Would re-aggregate stats and regenerate Redis cache for: "
+            f"{resolved_id}"
+        )
+        return
+
+    _aggregate_communities_until_caught_up(
+        community_ids=[resolved_id],
+        start_date=start_date,
+        verbose=verbose,
+    )
+
+    click.echo("Regenerating Redis stats cache...")
+    cache_service = CachedResponseService()
+    cache_results = cache_service.create(
+        community_ids=[resolved_id],
+        years="auto",
+        overwrite=True,
+    )
+    report_results(cache_results)
+    click.echo("Rebuild, aggregation, and cache rebuild complete.")

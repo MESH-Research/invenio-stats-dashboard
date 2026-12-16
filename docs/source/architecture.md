@@ -942,6 +942,7 @@ multiple possible methods.
 The module includes a CommunityStatsService class that provides a programmatic interface to the statistics data, accessed via the `current_community_stats_service` proxy. The class exposes the following public methods:
 
 - `generate_record_community_events`: Creates community add/remove events for all records in the instance that do not already have events. Can be run via the `invenio community-stats community-events generate` CLI command.
+- `rebuild_community_events`: Deletes one community's `added` and `removed` events, then recreates an `added` event for each record currently in that community. Can be run via the `invenio community-stats community-events rebuild` CLI command, which then rebuilds that community's aggregations and Redis cache.
 - `aggregate_stats`: Manually triggers the aggregation of statistics for a community or instance. Can be run via the `invenio community-stats aggregate` CLI command.
 - `read_stats`: Reads the statistics data for a community or instance. Can be run via the `invenio community-stats read` CLI command.
 
