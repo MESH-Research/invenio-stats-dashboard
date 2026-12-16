@@ -21,94 +21,81 @@ import PropTypes from "prop-types";
  * the same slot as the spinner once updating has finished.
  */
 const UpdateStatusMessage = ({
-	isUpdating,
-	lastUpdated,
-	isLoading,
-	hasUpdateError = false,
-	onRefresh = null,
-	className = "",
-	size = "small",
+  isUpdating,
+  lastUpdated,
+  isLoading,
+  hasUpdateError = false,
+  onRefresh = null,
+  className = "",
+  size = "small",
 }) => {
-	if (!isUpdating && !lastUpdated && !hasUpdateError) {
-		return null;
-	}
+  if (!isUpdating && !lastUpdated && !hasUpdateError) {
+    return null;
+  }
 
-	const showUpdating = !isLoading && isUpdating;
-	const showUpdateError = !isLoading && !isUpdating && hasUpdateError;
-	const canRefresh = typeof onRefresh === "function" && !isUpdating && !isLoading;
-	const timestampLabel = i18next.t("Last updated: {{timestamp}}", {
-		timestamp: formatCacheTimestamp(lastUpdated),
-	});
+  const showUpdating = !isLoading && isUpdating;
+  const showUpdateError = !isLoading && !isUpdating && hasUpdateError;
+  const canRefresh = typeof onRefresh === "function" && !isUpdating && !isLoading;
+  const timestampLabel = i18next.t("Last updated: {{timestamp}}", {
+    timestamp: formatCacheTimestamp(lastUpdated),
+  });
 
-	return (
-		<section
-			className={`stats-update-status rel-mt-1 ${className}`}
-			data-testid="update-status-message"
-		>
-			{lastUpdated && (
-				<div className="stats-last-updated-container">
-					{canRefresh ? (
-						<Button
-							type="button"
-							basic
-							compact
-							fluid
-							size={size}
-							className="m-0"
-							onClick={onRefresh}
-							title={i18next.t("Refresh statistics")}
-							aria-label={i18next.t(
-								"Refresh statistics. {{timestamp}}",
-								{ timestamp: formatCacheTimestamp(lastUpdated) },
-							)}
-						>
-							<Icon name="sync alternate" />
-							<span className="stats-last-updated-text">{timestampLabel}</span>
-						</Button>
-					) : (
-						<>
-							<Icon name={isUpdating ? "sync alternate" : "clock outline"} />
-							<span className="stats-last-updated-text">{timestampLabel}</span>
-						</>
-					)}
-				</div>
-			)}
-			{showUpdating && (
-				<div className="stats-updating-container">
-					<Loader active inline size="mini" />
-					<span className="stats-updating-text">
-						{i18next.t("Updating data...")}
-					</span>
-				</div>
-			)}
-			{showUpdateError && (
-				<div className="stats-updating-container" role="status">
-					<Icon name="exclamation triangle" color="red" />
-					<span className="stats-updating-text red">
-						{i18next.t("Update error")}
-					</span>
-				</div>
-			)}
-		</section>
-	);
+  return (
+    <section
+      className={`stats-update-status rel-mt-1 ${className}`}
+      data-testid="update-status-message"
+    >
+      {lastUpdated && (
+        <div className="stats-last-updated-container">
+          {canRefresh ? (
+            <Button
+              type="button"
+              basic
+              compact
+              fluid
+              size={size}
+              className="m-0 pt-10 pb-10"
+              onClick={onRefresh}
+              title={i18next.t("Refresh statistics")}
+              aria-label={i18next.t("Refresh statistics. {{timestamp}}", {
+                timestamp: formatCacheTimestamp(lastUpdated),
+              })}
+            >
+              <Icon name="sync alternate" />
+              <span className="stats-last-updated-text">{timestampLabel}</span>
+            </Button>
+          ) : (
+            <>
+              <Icon name={isUpdating ? "sync alternate" : "clock outline"} />
+              <span className="stats-last-updated-text">{timestampLabel}</span>
+            </>
+          )}
+        </div>
+      )}
+      {showUpdating && (
+        <div className="stats-updating-container">
+          <Loader active inline size="mini" />
+          <span className="stats-updating-text">{i18next.t("Updating data...")}</span>
+        </div>
+      )}
+      {showUpdateError && (
+        <div className="stats-updating-container" role="status">
+          <Icon name="exclamation triangle" color="red" />
+          <span className="stats-updating-text red">{i18next.t("Update error")}</span>
+        </div>
+      )}
+    </section>
+  );
 };
 
 UpdateStatusMessage.propTypes = {
-	isUpdating: PropTypes.bool,
-	isLoading: PropTypes.bool,
-	hasUpdateError: PropTypes.bool,
-	lastUpdated: PropTypes.number,
-	onRefresh: PropTypes.func,
-	className: PropTypes.string,
-	size: PropTypes.oneOf([
-		"mini",
-		"tiny",
-		"small",
-		"large",
-		"big",
-		"huge",
-		"massive",
-	]),
+  isUpdating: PropTypes.bool,
+  isLoading: PropTypes.bool,
+  hasUpdateError: PropTypes.bool,
+  lastUpdated: PropTypes.number,
+  onRefresh: PropTypes.func,
+  className: PropTypes.string,
+  size: PropTypes.oneOf(["mini", "tiny", "small", "large", "big", "huge", "massive"]),
 };
 
 export { UpdateStatusMessage };

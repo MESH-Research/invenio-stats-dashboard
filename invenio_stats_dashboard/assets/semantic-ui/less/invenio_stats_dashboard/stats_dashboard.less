@@ -313,6 +313,11 @@
   }
 
   .stats-dashboard-sidebar {
+    .stats-update-status {
+      .button {
+        .stats-chart-control-unselected();
+      }
+    }
     .segment {
       background-color: @stats-background;
       padding: 1rem;
@@ -668,9 +673,6 @@
       label {
         color: @stats-text-accent !important;
         font-weight: normal;
-      }
-      .ui.radio.checkbox {
-        margin-left: -1rem;
       }
     }
   }

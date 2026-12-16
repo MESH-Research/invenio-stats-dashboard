@@ -5,10 +5,12 @@
 
 ## 0.11.1 (2026-12-16)
 
-- **Rebuild community events**: Add a service method and CLI command to drop
-  one community's `added` and `removed` events, recreate `added` events for
-  records currently in that community, then re-aggregate stats and regenerate
-  the Redis cache for that community. The command requires `--yes-i-know`.
+- **Rebuild community events**: Add a service method and CLI command to drop one
+  community's `added` and `removed` events, recreate `added` events for records
+  currently in that community, then re-aggregate stats and regenerate the Redis
+  cache for that community. The command requires `--yes-i-know`.
+- **Theme**: Minor tweaks to filter selector layout/markup and refresh button
+  community theming.
 
 ## 0.11.0 (2026-12-15)
 
