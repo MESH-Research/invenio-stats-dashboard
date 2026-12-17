@@ -3,6 +3,10 @@
 
 # Changes
 
+## 0.11.2 (2026-12-17)
+
+- **Test config**: Update pytest fixture registration.
+
 ## 0.11.1 (2026-12-16)
 
 - **Rebuild community events**: Add a service method and CLI command to drop one
