@@ -410,8 +410,8 @@ invenio<span class="w"> </span>custom-fields<span class="w"> </span>communities<
 <div class="highlight-shell notranslate"><div class="highlight"><pre><span></span>invenio<span class="w"> </span>community-stats<span class="w"> </span>community-events<span class="w"> </span>generate
 </pre></div>
 </div>
-<p>For details on this command’s use, see the section on <a class="reference internal" href="#./cli.html#community-events-generate"><span class="xref myst">CLI community-event commands</span></a>.</p>
-<p>This back-filling of add/remove events is usually relatively fast, but can still take several minutes on a large instance. So the <code class="docutils literal notranslate"><span class="pre">community-evenst</span> <span class="pre">status</span></code> CLI command is available (<a class="reference internal" href="#./cli.html#community-events-status"><span class="xref myst">detailed here</span></a>) to check the progress of the operation and ensure that it has completed successfully.</p>
+<p>For details on this command’s use, see the section on <a class="reference external" href="./cli.html#community-events-generate"><span class="xref myst">CLI community-event commands</span></a>.</p>
+<p>This back-filling of add/remove events is usually relatively fast, but can still take several minutes on a large instance. So the <code class="docutils literal notranslate"><span class="pre">community-evenst</span> <span class="pre">status</span></code> CLI command is available (<a class="reference external" href="./cli.html#community-events-status"><span class="xref myst">detailed here</span></a>) to check the progress of the operation and ensure that it has completed successfully.</p>
 <div class="admonition warning">
 <p class="admonition-title">Warning</p>
 <p>Note that this command must be run even if the existing records are not yet placed in communities. The statistics aggregations for the instance as a whole also rely on “add” events to the “global” corpus recorded in this index.</p>
@@ -436,7 +436,7 @@ invenio<span class="w"> </span>custom-fields<span class="w"> </span>communities<
 <div class="highlight-shell notranslate"><div class="highlight"><pre><span></span>invenio<span class="w"> </span>community-stats<span class="w"> </span>usage-events<span class="w"> </span>migrate
 </pre></div>
 </div>
-<p>For details, see the section on <a class="reference internal" href="#./cli.html#usage-events-migrate"><span class="xref myst">CLI usage event commands</span></a>.</p>
+<p>For details, see the section on <a class="reference external" href="./cli.html#usage-events-migrate"><span class="xref myst">CLI usage event commands</span></a>.</p>
 <p>This reindexing process can take a signficant amount of time for large instances. So it is again accompanied by CLI commands to check the status of the operation, clear the migration bookmarks, and clean up old duplicate indices if necessary.</p>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
@@ -494,7 +494,7 @@ invenio<span class="w"> </span>custom-fields<span class="w"> </span>communities<
 <div class="highlight-shell notranslate"><div class="highlight"><pre><span></span>invenio<span class="w"> </span>community-stats<span class="w"> </span>aggregate
 </pre></div>
 </div>
-<p>This gives the instance maintainer more control over the process and can still run in the background while the instance is in use. Optional command-line parameters allow specifying a time-frame, a specific aggregator, or specific communities. For details, see the <a class="reference internal" href="#./cli.html"><span class="xref myst">CLI commands</span></a> section below.</p>
+<p>This gives the instance maintainer more control over the process and can still run in the background while the instance is in use. Optional command-line parameters allow specifying a time-frame, a specific aggregator, or specific communities. For details, see the <a class="reference external" href="./cli.html"><span class="xref myst">CLI commands</span></a> section below.</p>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
 <p><strong>Monitoring Progress</strong>: You can monitor the progress of the catch-up aggregation using the <code class="docutils literal notranslate"><span class="pre">invenio</span> <span class="pre">community-stats</span> <span class="pre">status</span></code> command. This command shows the current state of all aggregation indices, including bookmark dates, document counts, and visual completeness bars. For more details, see the <a class="reference internal" href="#cli-commands"><span class="xref myst">CLI commands</span></a> section below.</p>
@@ -510,7 +510,7 @@ invenio<span class="w"> </span>custom-fields<span class="w"> </span>communities<
 <div class="highlight-shell notranslate"><div class="highlight"><pre><span></span>invenio<span class="w"> </span>community-stats<span class="w"> </span>cache<span class="w"> </span>generate<span class="w"> </span>--all-years
 </pre></div>
 </div>
-<p>This pre-generates cached responses for all data series categories (record_delta, usage_delta, etc.) for all communities and the global instance, for every year since community creation. Optional command-line parameters allow limiting by community (<code class="docutils literal notranslate"><span class="pre">--community-id</span></code>, <code class="docutils literal notranslate"><span class="pre">--community-slug</span></code>), by year (<code class="docutils literal notranslate"><span class="pre">--year</span></code>, <code class="docutils literal notranslate"><span class="pre">--years</span></code>), or running asynchronously via Celery (<code class="docutils literal notranslate"><span class="pre">--async</span></code>). For details, see the <a class="reference internal" href="#./cli.html#cache-generate"><span class="xref myst">CLI cache commands</span></a> section.</p>
+<p>This pre-generates cached responses for all data series categories (record_delta, usage_delta, etc.) for all communities and the global instance, for every year since community creation. Optional command-line parameters allow limiting by community (<code class="docutils literal notranslate"><span class="pre">--community-id</span></code>, <code class="docutils literal notranslate"><span class="pre">--community-slug</span></code>), by year (<code class="docutils literal notranslate"><span class="pre">--year</span></code>, <code class="docutils literal notranslate"><span class="pre">--years</span></code>), or running asynchronously via Celery (<code class="docutils literal notranslate"><span class="pre">--async</span></code>). For details, see the <a class="reference external" href="./cli.html#cache-generate"><span class="xref myst">CLI cache commands</span></a> section.</p>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
 <p>You can use <code class="docutils literal notranslate"><span class="pre">invenio</span> <span class="pre">community-stats</span> <span class="pre">cache</span> <span class="pre">generate</span> <span class="pre">--dry-run</span></code> to see which communities and years would be processed without writing cache entries. The <code class="docutils literal notranslate"><span class="pre">cache</span> <span class="pre">info</span></code> and <code class="docutils literal notranslate"><span class="pre">cache</span> <span class="pre">list</span></code> commands can also provide progress information while the caching operation is running.</p>
