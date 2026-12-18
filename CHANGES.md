@@ -3,6 +3,10 @@
 
 # Changes
 
+## 0.11.3 (2026-12-18)
+
+- **Security**: Ensure vulnerable orjson is excluded from dependencies.
+
 ## 0.11.2 (2026-12-17)
 
 - **Testing**:
