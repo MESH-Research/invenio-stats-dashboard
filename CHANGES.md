@@ -3,6 +3,10 @@
 
 # Changes
 
+## 0.11.4 (2026-12-22)
+
+- **Security**: Upgrade wcmatch dev dependency to v13.
+
 ## 0.11.3 (2026-12-18)
 
 - **Security**: Ensure vulnerable orjson is excluded from dependencies.

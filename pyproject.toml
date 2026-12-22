@@ -4,7 +4,7 @@ requires = ["babel>2.8", "setuptools>=83", "wheel"]
 
 [project]
 name = "invenio-stats-dashboard"
-version = "0.11.3"
+version = "0.11.4"
 description = "Invenio Stats Dashboard"
 readme = "README.md"
 keywords = ["dashboard", "invenio", "stats"]
@@ -36,13 +36,13 @@ dependencies = [
   "psutil>=6",
   "pydantic>=2.11.7",
   "tqdm>=4.66",
-  "wcmatch>=12.0.4",
 ]
 optional-dependencies.dev = [
   "black>=26.5.1",
   "bump-my-version==1.5.1",
   "mypy>=1.8",
   "ruff>=0.3",
+  "wcmatch>=13",
 ]
 optional-dependencies.docs = [
   "furo>=2023",
@@ -172,7 +172,7 @@ ini_options.isort_show_files = true
 run.omit = ["tests/*"]
 
 [tool.bumpversion]
-current_version = "0.11.3"
+current_version = "0.11.4"
 parse = "(?P<major>\\d+)\\.(?P<minor>\\d+)\\.(?P<patch>\\d+)"
 serialize = ["{major}.{minor}.{patch}"]
 search = "{current_version}"
